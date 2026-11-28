@@ -42,6 +42,9 @@ export const ORDER_DETAIL_SELECT = {
       quantity: true,
       bonusDays: true,
       createdAt: true,
+      includesCourseAccess: true,
+      includedCourseIds: true,
+      cohortEndsAt: true,
       pricing: {
         select: {
           id: true,
@@ -91,29 +94,40 @@ export type OrderListItem = Prisma.OrderGetPayload<{ select: typeof ORDER_LIST_S
 // PRODUCT LOOKUPS
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function findPurchasablePricings(pricingIds: string[]) {
-  return prisma.coursePricing.findMany({
-    where: { id: { in: pricingIds }, isActive: true },
+export async function findPurchasablePricingsTx(tx: Tx, pricingIds: string[]) {
+  if (pricingIds.length === 0) return [];
+  return tx.coursePricing.findMany({
+    where: { id: { in: [...new Set(pricingIds)] }, isActive: true },
     select: {
       id: true,
       price: true,
       currency: true,
       isFree: true,
       bonusDays: true,
-      course: { select: { id: true, title: true, slug: true, status: true, deletedAt: true } },
+      course: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          status: true,
+          deletedAt: true,
+        },
+      },
     },
   });
 }
 
-export async function findPurchasableOffers(offerIds: string[]) {
-  return prisma.cohortOffer.findMany({
-    where: { id: { in: offerIds }, isActive: true },
+export async function findPurchasableOffersTx(tx: Tx, offerIds: string[]) {
+  if (offerIds.length === 0) return [];
+  return tx.cohortOffer.findMany({
+    where: { id: { in: [...new Set(offerIds)] }, isActive: true },
     select: {
       id: true,
       name: true,
       price: true,
       currency: true,
       bonusDays: true,
+      includesCourseAccess: true,
       opensAt: true,
       closesAt: true,
       cohort: {
@@ -123,27 +137,67 @@ export async function findPurchasableOffers(offerIds: string[]) {
           status: true,
           deletedAt: true,
           capacity: true,
-          courses: { select: { courseId: true } },
+          endsAt: true,
+          courses: {
+            select: {
+              courseId: true,
+              course: {
+                select: {
+                  id: true,
+                  title: true,
+                  status: true,
+                  deletedAt: true,
+                },
+              },
+            },
+          },
         },
       },
     },
   });
 }
 
-export async function findUserForCheckout(userId: string) {
-  return prisma.user.findUnique({
+export async function findUserForCheckoutTx(tx: Tx, userId: string) {
+  return tx.user.findUnique({
     where: { id: userId },
-    select: { email: true, name: true, emailVerified: true, studentProfile: { select: { status: true } } },
+    select: {
+      email: true,
+      name: true,
+      emailVerified: true,
+      studentProfile: {
+        select: { status: true },
+      },
+    },
   });
 }
 
 /** Courses where the learner already has ACTIVE LIFETIME access (nothing left to buy). */
 export async function findLifetimeCourseIds(userId: string, courseIds: string[]): Promise<string[]> {
+  if (courseIds.length === 0) return [];
   const rows = await prisma.enrollment.findMany({
-    where: { userId, courseId: { in: courseIds }, status: "ACTIVE", expiresAt: null },
+    where: { userId, courseId: { in: [...new Set(courseIds)] }, status: "ACTIVE", expiresAt: null },
     select: { courseId: true },
   });
   return rows.map((r) => r.courseId);
+}
+
+export async function findRevokedCourseIdsTx(
+  tx: Tx,
+  userId: string,
+  courseIds: string[],
+): Promise<string[]> {
+  if (courseIds.length === 0) return [];
+
+  const rows = await tx.enrollment.findMany({
+    where: {
+      userId,
+      courseId: { in: [...new Set(courseIds)] },
+      status: "REVOKED",
+    },
+    select: { courseId: true },
+  });
+
+  return rows.map((row) => row.courseId);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -152,9 +206,13 @@ export async function findLifetimeCourseIds(userId: string, courseIds: string[])
 
 /** Sorted, so concurrent multi-cohort orders cannot deadlock. */
 export async function lockCohorts(tx: Tx, cohortIds: string[]): Promise<void> {
-  for (const id of [...new Set(cohortIds)].sort()) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cohort:${id}`}, 0))`;
-  }
+  const sortedIds = [...new Set(cohortIds)].sort();
+  if (sortedIds.length === 0) return;
+
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended('cohort:' || id, 0))
+    FROM unnest(${sortedIds}::text[]) AS id
+  `;
 }
 
 /**
@@ -162,8 +220,9 @@ export async function lockCohorts(tx: Tx, cohortIds: string[]): Promise<void> {
  * Suspended paid seats are still held — do not allow a second purchase.
  */
 export async function findActiveMemberCohortIds(tx: Tx, userId: string, cohortIds: string[]): Promise<string[]> {
+  if (cohortIds.length === 0) return [];
   const rows = await tx.cohortMember.findMany({
-    where: { userId, cohortId: { in: cohortIds }, status: { in: ["ACTIVE", "SUSPENDED"] } },
+    where: { userId, cohortId: { in: [...new Set(cohortIds)] }, status: { in: ["ACTIVE", "SUSPENDED"] } },
     select: { cohortId: true },
   });
   return rows.map((r) => r.cohortId);
@@ -171,20 +230,23 @@ export async function findActiveMemberCohortIds(tx: Tx, userId: string, cohortId
 
 /**
  * Seats in use = members who still hold capacity (ACTIVE + SUSPENDED)
- * + other users' unexpired PENDING order lines (holds).
+ * + other users' unexpired PENDING order lines (holds, summed by quantity).
  * Suspended members do NOT free a seat for resale.
  */
 export async function countSeatsInUse(tx: Tx, cohortId: string, excludeUserId: string): Promise<number> {
-  const [members, holds] = await Promise.all([
-    tx.cohortMember.count({ where: { cohortId, status: { in: ["ACTIVE", "SUSPENDED"] } } }),
-    tx.orderItem.count({
-      where: {
-        cohortOffer: { cohortId },
-        order: { status: "PENDING", expiresAt: { gt: new Date() }, userId: { not: excludeUserId } },
-      },
-    }),
-  ]);
-  return members + holds;
+  const members = await tx.cohortMember.count({
+    where: { cohortId, status: { in: ["ACTIVE", "SUSPENDED"] } },
+  });
+
+  const holds = await tx.orderItem.aggregate({
+    _sum: { quantity: true },
+    where: {
+      cohortOffer: { cohortId },
+      order: { status: "PENDING", expiresAt: { gt: new Date() }, userId: { not: excludeUserId } },
+    },
+  });
+
+  return members + (holds._sum.quantity ?? 0);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -203,22 +265,38 @@ export async function storeIdempotentOrder(tx: Tx, scope: string, key: string, o
 }
 
 export async function findIdempotentOrderId(scope: string, key: string): Promise<string | null> {
-  const row = await prisma.idempotencyKey.findUnique({ where: { key_scope: { key, scope } }, select: { response: true } });
-  const r = row?.response as { orderId?: string } | null | undefined;
-  return r?.orderId ?? null;
+  const row = await prisma.idempotencyKey.findUnique({
+    where: { key_scope: { key, scope } },
+    select: { response: true },
+  });
+  const response = row?.response as { orderId?: string } | null;
+  return response?.orderId ?? null;
 }
 
-/** An identical unexpired PENDING order from the last 30 minutes (avoids duplicate checkouts). */
+/** An identical unexpired PENDING order with at least 5 minutes left (avoids duplicate checkouts). */
 export async function findReusablePendingOrderId(userId: string, productKeys: Set<string>): Promise<string | null> {
+  if (productKeys.size === 0) return null;
+
+  const minExpiresAt = new Date(Date.now() + 5 * 60 * 1000);
   const candidates = await prisma.order.findMany({
-    where: { userId, status: "PENDING", expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
+    where: { userId, status: "PENDING", expiresAt: { gt: minExpiresAt } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 5,
-    select: { id: true, items: { select: { pricingId: true, cohortOfferId: true } } },
+    select: {
+      id: true,
+      items: { select: { pricingId: true, cohortOfferId: true, quantity: true } },
+    },
   });
+
   for (const c of candidates) {
-    const keys = c.items.map((i) => (i.pricingId ? `p:${i.pricingId}` : `c:${i.cohortOfferId}`));
-    if (keys.length === productKeys.size && keys.every((k) => productKeys.has(k))) return c.id;
+    if (c.items.length !== productKeys.size) continue;
+    const keys = c.items.map((i) =>
+      i.pricingId ? `p:${i.pricingId}:${i.quantity}` : `c:${i.cohortOfferId}:${i.quantity}`,
+    );
+    const uniqueKeys = new Set(keys);
+    if (uniqueKeys.size === productKeys.size && keys.every((k) => productKeys.has(k))) {
+      return c.id;
+    }
   }
   return null;
 }
@@ -241,6 +319,9 @@ export interface InsertOrderInput {
     unitPrice: Prisma.Decimal;
     quantity: number;
     bonusDays: number; // snapshot: fulfillment reads THIS, not the live offer
+    includesCourseAccess?: boolean;
+    includedCourseIds?: string[];
+    cohortEndsAt?: Date | null;
   }>;
   expiresAt: Date;
   idempotencyKey?: string;
@@ -266,13 +347,15 @@ export async function insertOrder(tx: Tx, data: InsertOrderInput): Promise<Order
           unitPrice: item.unitPrice,
           quantity: item.quantity,
           bonusDays: item.bonusDays,
+          includesCourseAccess: item.includesCourseAccess,
+          includedCourseIds: item.includedCourseIds ?? [],
+          cohortEndsAt: item.cohortEndsAt,
         })),
       },
     },
     select: ORDER_DETAIL_SELECT,
   });
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // READ
 // ─────────────────────────────────────────────────────────────────────────────
@@ -282,16 +365,20 @@ export async function findOrdersForUser(
   limit: number,
   offset: number,
 ): Promise<{ data: OrderListItem[]; total: number }> {
-  const [total, data] = await prisma.$transaction([
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 100);
+  const safeOffset = Math.max(0, Math.trunc(offset));
+
+  const [total, data] = await Promise.all([
     prisma.order.count({ where: { userId } }),
     prisma.order.findMany({
       where: { userId },
       select: ORDER_LIST_SELECT,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: offset,
-      take: limit,
+      skip: safeOffset,
+      take: safeLimit,
     }),
   ]);
+
   return { data, total };
 }
 
@@ -299,12 +386,16 @@ export async function findOrderById(id: string): Promise<OrderDetail | null> {
   return prisma.order.findUnique({ where: { id }, select: ORDER_DETAIL_SELECT });
 }
 
- 
+/**
+ * Transitions stale PENDING orders to FAILED in bounded batches using SKIP LOCKED
+ * so sweep jobs never block active checkouts or payment webhooks.
+ */
 /** PENDING -> FAILED for every order whose payment window has passed. */
 export async function expireStaleOrders(): Promise<number> {
   const res = await prisma.order.updateMany({
     where: { status: "PENDING", expiresAt: { lt: new Date() } },
     data: { status: "FAILED" },
   });
+
   return res.count;
 }

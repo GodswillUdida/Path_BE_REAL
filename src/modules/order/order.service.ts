@@ -45,16 +45,18 @@ export async function createOrder(dto: CreateOrderDTO, userId: string, idempoten
       }
     }
 
-    const user = await repo.findUserForCheckout(userId);
+    const user = await withTransaction((tx) => repo.findUserForCheckoutTx(tx, userId));
     if (!user?.email) throw badRequest("User profile incomplete — an email address is required to check out");
 
     const pricingIds = dto.items.flatMap((i) => (i.pricingId ? [i.pricingId] : []));
     const offerIds = dto.items.flatMap((i) => (i.cohortOfferId ? [i.cohortOfferId] : []));
 
-    const [pricings, offers] = await Promise.all([
-      pricingIds.length ? repo.findPurchasablePricings(pricingIds) : Promise.resolve([]),
-      offerIds.length ? repo.findPurchasableOffers(offerIds) : Promise.resolve([]),
-    ]);
+    const [pricings, offers] = await withTransaction((tx) =>
+      Promise.all([
+        pricingIds.length ? repo.findPurchasablePricingsTx(tx, pricingIds) : Promise.resolve([]),
+        offerIds.length ? repo.findPurchasableOffersTx(tx, offerIds) : Promise.resolve([]),
+      ]),
+    );
     if (pricings.length !== pricingIds.length || offers.length !== offerIds.length) {
       throw notFound("One or more selected items are invalid or no longer available");
     }

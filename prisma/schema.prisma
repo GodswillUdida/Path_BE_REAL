@@ -2196,6 +2196,10 @@ model OrderItem {
   enrollment   Enrollment?
   cohortMember CohortMember?
 
+  includesCourseAccess Boolean?
+  includedCourseIds    String[]  @default([])
+  cohortEndsAt         DateTime?
+
   /**
    * FUTURE — RECOMMENDED BEFORE SERIOUS ORDER HISTORY REPORTING:
    * Add immutable snapshot fields such as:

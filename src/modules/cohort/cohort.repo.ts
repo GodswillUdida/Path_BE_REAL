@@ -133,7 +133,7 @@ export async function findCohortRow(
 
 export async function slugExists(db: Db, slug: string, excludeId?: string): Promise<boolean> {
   const row = await db.cohort.findFirst({
-    where: { slug, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
+    where: { slug, ...(excludeId ? { id: { not: excludeId } } : {}) },
     select: { id: true },
   });
   return !!row;
@@ -152,7 +152,7 @@ export async function createCohort(
     createdById: string;
     status: CohortStatus;
   },
-): Promise<CohortDetail> {
+) {
   return tx.cohort.create({
     data: {
       name: data.name,
@@ -169,11 +169,7 @@ export async function createCohort(
   });
 }
 
-export async function updateCohort(
-  tx: Tx,
-  id: string,
-  data: Prisma.CohortUpdateInput,
-): Promise<CohortDetail> {
+export async function updateCohort(tx: Tx, id: string, data: Prisma.CohortUpdateInput) {
   return tx.cohort.update({ where: { id }, data, select: cohortDetailSelect });
 }
 
@@ -408,7 +404,7 @@ export async function createOffer(
   data: {
     cohortId: string;
     name: string;
-    price: number | string;
+    price: number;
     currency: string;
     includesCourseAccess: boolean;
     bonusDays: number;
@@ -589,5 +585,15 @@ export async function findPublishedCourse(db: Db, courseId: string) {
   return db.course.findFirst({
     where: { id: courseId, deletedAt: null, status: "PUBLISHED" },
     select: { id: true, title: true, status: true },
+  });
+}
+
+/** Paid order lines that still reference this offer (blocks destructive commercial edits). */
+export async function countPaidOrderItemsForOffer(db: Db, offerId: string): Promise<number> {
+  return db.orderItem.count({
+    where: {
+      cohortOfferId: offerId,
+      order: { status: "PAID" },
+    },
   });
 }

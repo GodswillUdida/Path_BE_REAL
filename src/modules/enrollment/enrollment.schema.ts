@@ -11,9 +11,7 @@ export const EnrollmentIdParamSchema = z.object({
   id: z.string().uuid(),
 });
 
-// ── Admin grant (replaces the unused CreateEnrollmentSchema) ──────────────
-// Not wired to a route yet. It must call the SAME upsert used by payment
-// fulfillment so grants and purchases share renewal/upgrade semantics.
+// ── Admin grant ──────────────────────────────────────────────────────────
 const AccessSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("lifetime") }),
   z.object({ mode: z.literal("days"), days: z.number().int().min(1).max(3650) }),
@@ -35,3 +33,26 @@ export const GrantEnrollmentSchema = z.object({
 export type GrantEnrollmentDTO = z.infer<typeof GrantEnrollmentSchema>;
 
 export const IdempotencyKeyHeaderSchema = z.string().trim().min(1).max(100);
+
+// ── Admin lifecycle (Phase 2) ─────────────────────────────────────────────
+export const SuspendEnrollmentSchema = z.object({
+  userId: z.string().uuid(),
+  courseId: z.string().uuid(),
+  reason: z.string().trim().min(3).max(500),
+});
+export type SuspendEnrollmentDTO = z.infer<typeof SuspendEnrollmentSchema>;
+
+export const RestoreEnrollmentSchema = z.object({
+  userId: z.string().uuid(),
+  courseId: z.string().uuid(),
+  restoreReason: z.string().trim().min(3).max(500).optional(),
+  compensatoryDays: z.number().int().min(1).max(3650).optional(),
+});
+export type RestoreEnrollmentDTO = z.infer<typeof RestoreEnrollmentSchema>;
+
+export const RevokeEnrollmentSchema = z.object({
+  userId: z.string().uuid(),
+  courseId: z.string().uuid(),
+  reason: z.string().trim().min(3).max(500),
+});
+export type RevokeEnrollmentDTO = z.infer<typeof RevokeEnrollmentSchema>;

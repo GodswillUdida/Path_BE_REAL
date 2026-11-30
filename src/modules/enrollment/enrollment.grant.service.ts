@@ -150,12 +150,12 @@ export async function grantEnrollmentService(
  * Guard used by checkout before any money moves or free fulfillment runs.
  *
  * Business rule:
- *   A learner whose enrollment for a course is REVOKED may not repurchase
- *   that course. ACTIVE and EXPIRED rows are allowed (ACTIVE becomes a
+ *   A learner whose enrollment for a course is REVOKED or SUSPENDED may not
+ *   repurchase that course. ACTIVE and EXPIRED rows are allowed (ACTIVE becomes a
  *   renewal via upsertEnrollmentForCourse; EXPIRED is a normal repurchase).
  *
  * Throws forbidden if any of the supplied courseIds are currently revoked
- * for this user. Callers must invoke this before creating a Payment or
+ * or suspended for this user. Callers must invoke this before creating a Payment or
  * fulfilling a free order.
  */
 export async function assertCoursesPurchasableService(
@@ -166,24 +166,37 @@ export async function assertCoursesPurchasableService(
 
   const uniqueIds = [...new Set(courseIds)];
 
-  const revoked = await prisma.enrollment.findMany({
+  const blocked = await prisma.enrollment.findMany({
     where: {
       userId,
       courseId: { in: uniqueIds },
-      status: "REVOKED",
+      status: { in: ["REVOKED", "SUSPENDED"] },
     },
     select: {
       courseId: true,
+      status: true,
       course: { select: { title: true } },
     },
   });
 
-  if (revoked.length === 0) return;
+  if (blocked.length === 0) return;
 
-  const titles = revoked.map((r) => r.course.title).join(", ");
+  const revoked = blocked.filter((r) => r.status === "REVOKED");
+  const suspended = blocked.filter((r) => r.status === "SUSPENDED");
+
+  if (revoked.length > 0) {
+    const titles = revoked.map((r) => r.course.title).join(", ");
+    throw forbidden(
+      revoked.length === 1
+        ? `You cannot purchase "${titles}" — access was revoked. Contact support.`
+        : `You cannot purchase these courses — access was revoked: ${titles}. Contact support.`,
+    );
+  }
+
+  const titles = suspended.map((r) => r.course.title).join(", ");
   throw forbidden(
-    revoked.length === 1
-      ? `You cannot purchase "${titles}" — access was revoked. Contact support.`
-      : `You cannot purchase these courses — access was revoked: ${titles}. Contact support.`,
+    suspended.length === 1
+      ? `You cannot purchase "${titles}" — access is currently suspended. Contact support.`
+      : `You cannot purchase these courses — access is suspended: ${titles}. Contact support.`,
   );
 }

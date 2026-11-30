@@ -587,13 +587,3 @@ export async function findPublishedCourse(db: Db, courseId: string) {
     select: { id: true, title: true, status: true },
   });
 }
-
-/** Paid order lines that still reference this offer (blocks destructive commercial edits). */
-export async function countPaidOrderItemsForOffer(db: Db, offerId: string): Promise<number> {
-  return db.orderItem.count({
-    where: {
-      cohortOfferId: offerId,
-      order: { status: "PAID" },
-    },
-  });
-}

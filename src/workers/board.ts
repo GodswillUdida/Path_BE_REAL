@@ -3,16 +3,17 @@ import basicAuth from "express-basic-auth";
 import { createBullBoard } from "@bull-board/api";
 import { BullMQAdapter } from "@bull-board/api/bullMQAdapter";
 import { ExpressAdapter } from "@bull-board/express";
-import { topicVideoQueue } from "../modules/topic/topic.queue";
-import { authEmailQueue } from "../modules/auth/email.queue";
-import { intakeEmailQueue } from "../modules/intake/intake.queue";
+import { topicVideoQueue } from "@/modules/topic/topic.queue";
+import { authEmailQueue } from "@/modules/auth/email.queue";
+import { intakeEmailQueue } from "@/modules/intake/intake.queue";
 import {
   courseAnalyticsQueue,
   courseVideoPreviewQueue,
 } from "../modules/course/course.queue";
-import { paymentFollowupQueue } from "../modules/payment/payment.queue";
+import { paymentFollowupQueue } from "@/modules/payment/payment.queue";
 import { resourceUploadQueue } from "@/modules/topic/resource.queue";
 import { notificationQueue } from "@/modules/notifications/notifcation.queue";
+import { orderExpiryQueue } from "@/modules/order/order.queue";
 
 export function startBullBoard() {
   const app = express();
@@ -29,6 +30,7 @@ export function startBullBoard() {
       new BullMQAdapter(paymentFollowupQueue),
       new BullMQAdapter(resourceUploadQueue),
       new BullMQAdapter(notificationQueue),
+      new BullMQAdapter(orderExpiryQueue),
     ],
     serverAdapter,
   });

@@ -430,13 +430,12 @@ model IdempotencyKey {
  * Durable email-ownership challenge for ANONYMOUS applications. No User,
  * Applicant or StudentProfile exists until the code is verified; verification
  * atomically consumes this row and creates all three in one transaction.
- *
  * - id is the unpredictable public identifier (UUIDv4) used in the
- *   verification link; the emailed code is the secret.
+ * verification link; the emailed code is the secret.
  * - codeHash = hashOTP(`${id}:${code}`): bound to the row, never the raw code.
  * - passwordHash / payload hold PII; both are scrubbed when COMPLETED.
  * - userId / applicantId are provenance only (no FK on purpose: a completed
- *   row must never block deleting or merging users).
+ * row must never block deleting or merging users).
  * - The Otp model above is intentionally NOT used (it is unreferenced).
  */
 enum PendingRegistrationStatus {
@@ -619,6 +618,19 @@ enum CohortMemberSource {
   IMPORT
 }
 
+model CohortSeatPurchase {
+  id             String   @id @default(uuid())
+  cohortMemberId String
+  orderItemId    String   @unique
+  purchasedAt    DateTime @default(now())
+
+  cohortMember CohortMember @relation(fields: [cohortMemberId], references: [id], onDelete: Restrict)
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@index([cohortMemberId])
+}
+
 /**
  * A class / batch of students. The targeting and authorization unit for
  * chat, live sessions and announcements.
@@ -751,6 +763,7 @@ model CohortMember {
    * post. Audit every mute in AdminAuditLog.
    */
   chatMutedUntil DateTime?
+  seatPurchases  CohortSeatPurchase[]
 
   @@unique([cohortId, userId])
   @@index([userId, status])
@@ -1382,6 +1395,9 @@ model ProgramCourse {
    */
   /**
    * /**
+   * /**
+   * /**
+   * /**
    * ORDERING: position is intentionally NOT unique. A unique position
    * makes drag-reorder swaps fail mid-transaction. Reorder inside one
    * transaction and break ties by (position, id) when reading.
@@ -1645,6 +1661,9 @@ model Topic {
    * Do not add a type enum merely to prepare for hypothetical features.
    */
   /**
+   * /**
+   * /**
+   * /**
    * /**
    * ORDERING: position is intentionally NOT unique (see ProgramCourse).
    * SLUGS: (moduleId, slug) stays unique so findUnique accessors keep
@@ -2212,6 +2231,8 @@ model OrderItem {
    * This ensures historical orders remain human-readable even if the
    * current Course/CoursePricing records are renamed or removed.
    */
+
+  cohortSeatPurchase CohortSeatPurchase?
 
   @@index([orderId])
   @@index([pricingId])

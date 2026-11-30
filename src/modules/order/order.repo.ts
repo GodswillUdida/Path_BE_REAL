@@ -171,14 +171,38 @@ export async function findUserForCheckoutTx(tx: Tx, userId: string) {
   });
 }
 
+export async function findCheckoutProductsTx(
+  tx: Tx,
+  pricingIds: string[],
+  offerIds: string[],
+) {
+  const [pricings, offers] = await Promise.all([
+    findPurchasablePricingsTx(tx, pricingIds),
+    findPurchasableOffersTx(tx, offerIds),
+  ]);
+
+  return { pricings, offers };
+}
+
 /** Courses where the learner already has ACTIVE LIFETIME access (nothing left to buy). */
-export async function findLifetimeCourseIds(userId: string, courseIds: string[]): Promise<string[]> {
+export async function findLifetimeCourseIdsTx(
+  tx: Tx,
+  userId: string,
+  courseIds: string[],
+): Promise<string[]> {
   if (courseIds.length === 0) return [];
-  const rows = await prisma.enrollment.findMany({
-    where: { userId, courseId: { in: [...new Set(courseIds)] }, status: "ACTIVE", expiresAt: null },
+
+  const rows = await tx.enrollment.findMany({
+    where: {
+      userId,
+      courseId: { in: [...new Set(courseIds)] },
+      status: "ACTIVE",
+      expiresAt: null,
+    },
     select: { courseId: true },
   });
-  return rows.map((r) => r.courseId);
+
+  return rows.map((row) => row.courseId);
 }
 
 export async function findRevokedCourseIdsTx(
@@ -200,20 +224,54 @@ export async function findRevokedCourseIdsTx(
   return rows.map((row) => row.courseId);
 }
 
+
+export async function findPendingOrdersForReuseTx(
+  tx: Tx,
+  userId: string,
+  now: Date,
+) {
+  return tx.order.findMany({
+    where: {
+      userId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: ORDER_DETAIL_SELECT,
+  });
+}
+
+/**
+ * Retire an unpaid pending order only when it has no payment records.
+ *
+ * A payment record may still receive a late gateway success, even when
+ * its current status is FAILED. Never retire payment-backed orders here.
+ */
+export async function failUnpaidPendingOrderTx(
+  tx: Tx,
+  orderId: string,
+  userId: string,
+  now: Date,
+): Promise<boolean> {
+  const result = await tx.order.updateMany({
+    where: {
+      id: orderId,
+      userId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+      payments: { none: {} },
+    },
+    data: { status: "FAILED" },
+  });
+
+  return result.count === 1;
+}
+
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SEAT CAPACITY  (call inside the order transaction)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Sorted, so concurrent multi-cohort orders cannot deadlock. */
-export async function lockCohorts(tx: Tx, cohortIds: string[]): Promise<void> {
-  const sortedIds = [...new Set(cohortIds)].sort();
-  if (sortedIds.length === 0) return;
-
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(hashtextextended('cohort:' || id, 0))
-    FROM unnest(${sortedIds}::text[]) AS id
-  `;
-}
 
 /**
  * Cohorts where the user already occupies a seat (ACTIVE or SUSPENDED).
@@ -226,27 +284,6 @@ export async function findActiveMemberCohortIds(tx: Tx, userId: string, cohortId
     select: { cohortId: true },
   });
   return rows.map((r) => r.cohortId);
-}
-
-/**
- * Seats in use = members who still hold capacity (ACTIVE + SUSPENDED)
- * + other users' unexpired PENDING order lines (holds, summed by quantity).
- * Suspended members do NOT free a seat for resale.
- */
-export async function countSeatsInUse(tx: Tx, cohortId: string, excludeUserId: string): Promise<number> {
-  const members = await tx.cohortMember.count({
-    where: { cohortId, status: { in: ["ACTIVE", "SUSPENDED"] } },
-  });
-
-  const holds = await tx.orderItem.aggregate({
-    _sum: { quantity: true },
-    where: {
-      cohortOffer: { cohortId },
-      order: { status: "PENDING", expiresAt: { gt: new Date() }, userId: { not: excludeUserId } },
-    },
-  });
-
-  return members + (holds._sum.quantity ?? 0);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -274,32 +311,32 @@ export async function findIdempotentOrderId(scope: string, key: string): Promise
 }
 
 /** An identical unexpired PENDING order with at least 5 minutes left (avoids duplicate checkouts). */
-export async function findReusablePendingOrderId(userId: string, productKeys: Set<string>): Promise<string | null> {
-  if (productKeys.size === 0) return null;
+// export async function findReusablePendingOrderId(userId: string, productKeys: Set<string>): Promise<string | null> {
+//   if (productKeys.size === 0) return null;
 
-  const minExpiresAt = new Date(Date.now() + 5 * 60 * 1000);
-  const candidates = await prisma.order.findMany({
-    where: { userId, status: "PENDING", expiresAt: { gt: minExpiresAt } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: 5,
-    select: {
-      id: true,
-      items: { select: { pricingId: true, cohortOfferId: true, quantity: true } },
-    },
-  });
+//   const minExpiresAt = new Date(Date.now() + 5 * 60 * 1000);
+//   const candidates = await prisma.order.findMany({
+//     where: { userId, status: "PENDING", expiresAt: { gt: minExpiresAt } },
+//     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+//     take: 5,
+//     select: {
+//       id: true,
+//       items: { select: { pricingId: true, cohortOfferId: true, quantity: true } },
+//     },
+//   });
 
-  for (const c of candidates) {
-    if (c.items.length !== productKeys.size) continue;
-    const keys = c.items.map((i) =>
-      i.pricingId ? `p:${i.pricingId}:${i.quantity}` : `c:${i.cohortOfferId}:${i.quantity}`,
-    );
-    const uniqueKeys = new Set(keys);
-    if (uniqueKeys.size === productKeys.size && keys.every((k) => productKeys.has(k))) {
-      return c.id;
-    }
-  }
-  return null;
-}
+//   for (const c of candidates) {
+//     if (c.items.length !== productKeys.size) continue;
+//     const keys = c.items.map((i) =>
+//       i.pricingId ? `p:${i.pricingId}:${i.quantity}` : `c:${i.cohortOfferId}:${i.quantity}`,
+//     );
+//     const uniqueKeys = new Set(keys);
+//     if (uniqueKeys.size === productKeys.size && keys.every((k) => productKeys.has(k))) {
+//       return c.id;
+//     }
+//   }
+//   return null;
+// }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WRITE

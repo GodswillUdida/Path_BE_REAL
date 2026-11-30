@@ -98,6 +98,22 @@ export async function findCohortBySlug(db: Db, slug: string): Promise<CohortDeta
   return db.cohort.findFirst({ where: { slug, deletedAt: null }, select: cohortDetailSelect });
 }
 
+/**
+ * Number of order lines for this offer whose orders have been paid.
+ * A paid order protects the offer's commercial terms permanently.
+ */
+export async function countPaidOrderItemsForOffer(
+  tx: Tx,
+  offerId: string,
+): Promise<number> {
+  return tx.orderItem.count({
+    where: {
+      cohortOfferId: offerId,
+      order: { status: "PAID" },
+    },
+  });
+}
+
 export async function findCohortRow(
   db: Db,
   id: string,
@@ -240,16 +256,34 @@ export async function countActiveOnlyMembers(db: Db, cohortId: string): Promise<
   });
 }
 
-export async function countPendingSeatHolds(db: Db, cohortId: string, now: Date): Promise<number> {
-  return db.orderItem.count({
+
+export async function countPendingSeatHolds(
+  db: Db,
+  cohortId: string,
+  now: Date,
+): Promise<number> {
+  const result = await db.orderItem.aggregate({
+    _sum: {
+      quantity: true,
+    },
     where: {
       cohortOffer: { cohortId },
-      order: { status: "PENDING", expiresAt: { gt: now } },
+      order: {
+        status: "PENDING",
+        expiresAt: { gt: now },
+      },
     },
   });
+
+  return result._sum.quantity ?? 0;
 }
 
 /** Paid seats without recorded financial resolution (not only ACTIVE). */
+/**
++ * Counts purchase-linked membership records that conservatively
++ * prevent cohort cancellation.
++ */
+
 export async function countUnresolvedPaidMembers(db: Db, cohortId: string): Promise<number> {
   return db.cohortMember.count({
     where: {
@@ -262,6 +296,7 @@ export async function countUnresolvedPaidMembers(db: Db, cohortId: string): Prom
           CohortMemberStatus.SUSPENDED,
           CohortMemberStatus.EXPIRED,
           CohortMemberStatus.COMPLETED,
+          CohortMemberStatus.REMOVED,
         ],
       },
     },
@@ -270,6 +305,73 @@ export async function countUnresolvedPaidMembers(db: Db, cohortId: string): Prom
 
 export async function lockCohort(tx: Tx, cohortId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cohort:${cohortId}`}, 0))`;
+}
+/**
+ * Acquire cohort advisory locks in deterministic order.
+ * Must be called inside a transaction.
+ */
+export async function lockCohorts(
+  tx: Tx,
+  cohortIds: string[],
+): Promise<void> {
+  const sortedIds = [...new Set(cohortIds)].sort();
+
+  for (const cohortId of sortedIds) {
+    await lockCohort(tx, cohortId);
+  }
+}
+
+/**
+ * Seats in use:
+ * - ACTIVE and SUSPENDED memberships
+ * - Quantity of unexpired PENDING order items
+ *
+ */
+export async function countSeatsInUse(
+  tx: Tx,
+  cohortId: string,
+): Promise<number> {
+  const now = new Date();
+
+  const [members, holds] = await Promise.all([
+    tx.cohortMember.count({
+      where: {
+        cohortId,
+        status: {
+          in: [
+            CohortMemberStatus.ACTIVE,
+            CohortMemberStatus.SUSPENDED,
+          ],
+        },
+      },
+    }),
+
+    tx.orderItem.aggregate({
+      _sum: {
+        quantity: true,
+      },
+      where: {
+        cohortOffer: {
+          cohortId,
+        },
+        order: {
+          status: "PENDING",
+          expiresAt: {
+            gt: now,
+          },
+          // ...(excludeOrderId
+          //   ? {
+          //       id: {
+          //         not: excludeOrderId,
+          //       },
+          //     }
+          //   : {}),
+        },
+      },
+    }),
+  ]);
+
+  return members + (holds._sum.quantity ?? 0);
 }
 
 export async function addCourse(
@@ -381,26 +483,22 @@ export async function listMembers(
   return { rows, total };
 }
 
-export async function upsertAdminMember(
+export async function createAdminMember(
   tx: Tx,
-  data: { cohortId: string; userId: string; expiresAt: Date | null; existingId?: string },
-): Promise<MemberDetail> {
-  if (data.existingId) {
-    return tx.cohortMember.update({
-      where: { id: data.existingId },
-      data: { status: CohortMemberStatus.ACTIVE, leftAt: null, expiresAt: data.expiresAt },
-      select: memberSelect,
-    });
-  }
+  input: {
+    cohortId: string;
+    userId: string;
+    expiresAt: Date | null;
+  },
+) {
   return tx.cohortMember.create({
     data: {
-      cohortId: data.cohortId,
-      userId: data.userId,
-      status: CohortMemberStatus.ACTIVE,
+      cohortId: input.cohortId,
+      userId: input.userId,
       source: "ADMIN",
-      expiresAt: data.expiresAt,
+      status: "ACTIVE",
+      expiresAt: input.expiresAt,
     },
-    select: memberSelect,
   });
 }
 
@@ -489,7 +587,7 @@ export async function findUserBasic(db: Db, userId: string) {
 
 export async function findPublishedCourse(db: Db, courseId: string) {
   return db.course.findFirst({
-    where: { id: courseId, deletedAt: null },
+    where: { id: courseId, deletedAt: null, status: "PUBLISHED" },
     select: { id: true, title: true, status: true },
   });
 }

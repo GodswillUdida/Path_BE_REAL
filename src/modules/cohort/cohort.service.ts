@@ -180,17 +180,27 @@ export async function listCohortsService(query: ListCohortsQuery) {
   };
 }
 
+
 export async function transitionCohortService(
   actor: Actor,
   id: string,
   input: TransitionCohortInput,
 ) {
   return withTransaction(async (tx) => {
+    // Serialize status transitions against checkout and fulfillment.
+    await repo.lockCohort(tx, id);
+
     const row = await repo.findCohortRow(tx, id);
-    if (!row || row.deletedAt) throw notFound("Cohort not found");
+
+    if (!row || row.deletedAt) {
+      throw notFound("Cohort not found");
+    }
+
     assertTransition(row.status, input.status);
+
     if (input.status === "CANCELLED") {
       const unresolved = await repo.countUnresolvedPaidMembers(tx, id);
+
       if (unresolved > 0) {
         throw conflict(
           "Cannot cancel cohort while paid seats lack recorded financial resolution",
@@ -198,15 +208,29 @@ export async function transitionCohortService(
         );
       }
     }
-    const cohort = await repo.updateCohort(tx, id, { status: input.status });
+
+    const cohort = await repo.updateCohort(tx, id, {
+      status: input.status,
+    });
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
       action: "COHORT_STATUS_CHANGED",
       targetType: "Cohort",
       targetId: id,
-      metadata: { from: row.status, to: input.status, reason: input.reason ?? null },
+      metadata: {
+        from: row.status,
+        to: input.status,
+        reason: input.reason ?? null,
+      },
     });
-    logger.info("cohort.status_transition", { cohortId: id, from: row.status, to: input.status });
+
+    logger.info("cohort.status_transition", {
+      cohortId: id,
+      from: row.status,
+      to: input.status,
+    });
+
     return cohort;
   });
 }
@@ -217,6 +241,9 @@ export async function archiveCohortService(actor: Actor, id: string, reason?: st
 
 export async function softDeleteCohortService(actor: Actor, id: string) {
   return withTransaction(async (tx) => {
+
+    await repo.lockCohort(tx, id);
+
     const row = await repo.findCohortRow(tx, id);
     if (!row || row.deletedAt) throw notFound("Cohort not found");
     if (row.status !== "ARCHIVED" && row.status !== "CANCELLED" && row.status !== "DRAFT") {
@@ -287,14 +314,30 @@ export async function discoverCohortsService(query: {
   };
 }
 
-export async function addCourseService(actor: Actor, cohortId: string, courseId: string) {
-  const cohort = await repo.findCohortRow(prisma, cohortId);
-  if (!cohort || cohort.deletedAt) throw notFound("Cohort not found");
-  const course = await repo.findPublishedCourse(prisma, courseId);
-  if (!course) throw notFound("Course not found");
+
+  export async function addCourseService(
+  actor: Actor,
+  cohortId: string,
+  courseId: string,
+) {
   return withTransaction(async (tx) => {
+    await repo.lockCohort(tx, cohortId);
+
+    const cohort = await repo.findCohortRow(tx, cohortId);
+
+    if (!cohort || cohort.deletedAt) {
+      throw notFound("Cohort not found");
+    }
+
+    const course = await repo.findPublishedCourse(tx, courseId);
+
+    if (!course) {
+      throw notFound("Course not found");
+    }
+
     try {
       const row = await repo.addCourse(tx, cohortId, courseId);
+
       await repo.writeAudit(tx, {
         adminId: actor.id,
         action: "COHORT_COURSE_ADDED",
@@ -302,20 +345,43 @@ export async function addCourseService(actor: Actor, cohortId: string, courseId:
         targetId: row.id,
         metadata: { cohortId, courseId },
       });
+
       return row;
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-        throw conflict("Course is already assigned to this cohort", { code: "COURSE_ALREADY_ASSIGNED" });
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        throw conflict("Course is already assigned to this cohort", {
+          code: "COURSE_ALREADY_ASSIGNED",
+        });
       }
+
       throw err;
     }
   });
 }
 
-export async function removeCourseService(actor: Actor, cohortId: string, courseId: string) {
+export async function removeCourseService(
+  actor: Actor,
+  cohortId: string,
+  courseId: string,
+) {
   return withTransaction(async (tx) => {
+    await repo.lockCohort(tx, cohortId);
+
+    const cohort = await repo.findCohortRow(tx, cohortId);
+
+    if (!cohort || cohort.deletedAt) {
+      throw notFound("Cohort not found");
+    }
+
     const n = await repo.removeCourse(tx, cohortId, courseId);
-    if (n === 0) throw notFound("Course association not found");
+
+    if (n === 0) {
+      throw notFound("Course association not found");
+    }
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
       action: "COHORT_COURSE_REMOVED",
@@ -323,9 +389,11 @@ export async function removeCourseService(actor: Actor, cohortId: string, course
       targetId: cohortId,
       metadata: { courseId, note: "Enrollments preserved" },
     });
+
     return { removed: true };
   });
 }
+
 
 export async function listCoursesService(cohortId: string) {
   const cohort = await repo.findCohortRow(prisma, cohortId);
@@ -333,17 +401,27 @@ export async function listCoursesService(cohortId: string) {
   return repo.listCourses(prisma, cohortId);
 }
 
+
 export async function createOfferService(
   actor: Actor,
   cohortId: string,
   input: CreateCohortOfferInput,
 ) {
-  const cohort = await repo.findCohortRow(prisma, cohortId);
-  if (!cohort || cohort.deletedAt) throw notFound("Cohort not found");
-  if (cohort.status === "ARCHIVED" || cohort.status === "CANCELLED") {
-    throw badRequest("Cannot add offers to an archived or cancelled cohort");
-  }
   return withTransaction(async (tx) => {
+    // Serialize offer creation against checkout and cohort status changes.
+    await repo.lockCohort(tx, cohortId);
+
+    // Always validate the cohort after acquiring its lock.
+    const cohort = await repo.findCohortRow(tx, cohortId);
+
+    if (!cohort || cohort.deletedAt) {
+      throw notFound("Cohort not found");
+    }
+
+    if (cohort.status === "ARCHIVED" || cohort.status === "CANCELLED") {
+      throw badRequest("Cannot add offers to an archived or cancelled cohort");
+    }
+
     const offer = await repo.createOffer(tx, {
       cohortId,
       name: input.name,
@@ -356,26 +434,79 @@ export async function createOfferService(
       isActive: input.isActive,
       sortOrder: input.sortOrder,
     });
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
       action: "COHORT_OFFER_CREATED",
       targetType: "CohortOffer",
       targetId: offer.id,
-      metadata: { cohortId, price: String(input.price), currency: input.currency },
+      metadata: {
+        cohortId,
+        price: String(input.price),
+        currency: input.currency,
+      },
     });
+
     return offer;
   });
 }
+
 
 export async function updateOfferService(
   actor: Actor,
   offerId: string,
   input: UpdateCohortOfferInput,
 ) {
-  const existing = await repo.findOffer(prisma, offerId);
-  if (!existing || existing.cohort.deletedAt) throw notFound("Offer not found");
   return withTransaction(async (tx) => {
-    const offer = await repo.updateOffer(tx, offerId, {
+    // Initial read is only to identify the cohort whose lock is required.
+    const initialOffer = await repo.findOffer(tx, offerId);
+
+    if (!initialOffer || initialOffer.cohort.deletedAt) {
+      throw notFound("Offer not found");
+    }
+
+    // Serialize offer changes against order creation and payment fulfillment.
+    await repo.lockCohort(tx, initialOffer.cohort.id);
+
+    // Re-read after acquiring the lock. Never make decisions using stale data.
+    const offer = await repo.findOffer(tx, offerId);
+
+    if (!offer || offer.cohort.deletedAt) {
+      throw notFound("Offer not found");
+    }
+
+    const hasPaidPurchases =
+      (await repo.countPaidOrderItemsForOffer(tx, offerId)) > 0;
+
+    if (hasPaidPurchases) {
+      const commercialChanges = [
+        input.price !== undefined &&
+        !toMoney(input.price).equals(offer.price),
+        input.currency !== undefined &&
+        input.currency !== offer.currency,
+        input.includesCourseAccess !== undefined &&
+        input.includesCourseAccess !== offer.includesCourseAccess,
+        input.bonusDays !== undefined &&
+        input.bonusDays !== offer.bonusDays,
+      ];
+
+      if (commercialChanges.some(Boolean)) {
+        throw conflict(
+          "Commercial terms cannot be changed after this offer has paid purchases.",
+          {
+            code: "COHORT_OFFER_HAS_PAID_PURCHASES",
+            fields: [
+              "price",
+              "currency",
+              "includesCourseAccess",
+              "bonusDays",
+            ],
+          },
+        );
+      }
+    }
+
+    const updatedOffer = await repo.updateOffer(tx, offerId, {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.price !== undefined ? { price: toMoney(input.price) } : {}),
       ...(input.currency !== undefined ? { currency: input.currency } : {}),
@@ -388,6 +519,7 @@ export async function updateOfferService(
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
     });
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
       action: "COHORT_OFFER_UPDATED",
@@ -395,7 +527,8 @@ export async function updateOfferService(
       targetId: offerId,
       metadata: { fields: Object.keys(input) },
     });
-    return offer;
+
+    return updatedOffer;
   });
 }
 
@@ -430,54 +563,101 @@ export async function grantMemberService(
   input: GrantMemberInput,
 ) {
   const cohort = await repo.findCohortRow(prisma, cohortId);
-  if (!cohort || cohort.deletedAt) throw notFound("Cohort not found");
+
+  if (!cohort || cohort.deletedAt) {
+    throw notFound("Cohort not found");
+  }
+
   if (["CANCELLED", "ARCHIVED"].includes(cohort.status)) {
-    throw badRequest("Cannot grant membership on a cancelled or archived cohort");
+    throw badRequest(
+      "Cannot grant membership on a cancelled or archived cohort",
+    );
   }
+
   const user = await repo.findUserBasic(prisma, input.userId);
-  if (!user) throw notFound("User not found");
-  const profile = await repo.findActiveStudentProfile(prisma, input.userId);
-  if (!profile) {
-    throw badRequest("User must have a StudentProfile before receiving a cohort seat", {
-      code: "STUDENT_PROFILE_REQUIRED",
-    });
+
+  if (!user) {
+    throw notFound("User not found");
   }
+
+  const profile = await repo.findActiveStudentProfile(prisma, input.userId);
+
+  if (!profile) {
+    throw badRequest(
+      "User must have a StudentProfile before receiving a cohort seat",
+      { code: "STUDENT_PROFILE_REQUIRED" },
+    );
+  }
+
   if (profile.status !== "ACTIVE") {
     throw forbidden("Student profile is not ACTIVE");
   }
-  const expiresAt = input.expiresAt === undefined ? cohort.endsAt : input.expiresAt;
+
+  const expiresAt =
+    input.expiresAt === undefined ? cohort.endsAt : input.expiresAt;
+
   return withTransaction(async (tx) => {
+    // Serialize membership grants and capacity checks for this cohort.
     await repo.lockCohort(tx, cohortId);
-    const existing = await repo.findMember(tx, cohortId, input.userId);
-    if (existing?.status === "ACTIVE") {
-      throw conflict("User is already an active member of this cohort", { code: "ALREADY_MEMBER" });
+
+    // Re-read the cohort after acquiring the lock to avoid stale decisions.
+    const currentCohort = await repo.findCohortRow(tx, cohortId);
+
+    if (!currentCohort || currentCohort.deletedAt) {
+      throw notFound("Cohort not found");
     }
-    if (cohort.capacity !== null) {
-      const taken = await repo.countActiveMembers(tx, cohortId);
-      if (taken >= cohort.capacity) {
-        throw conflict("Cohort is at capacity", { code: "COHORT_FULL" });
+
+    if (["CANCELLED", "ARCHIVED"].includes(currentCohort.status)) {
+      throw badRequest(
+        "Cannot grant membership on a cancelled or archived cohort",
+      );
+    }
+
+    // Existing records must go through the explicit reactivation workflow.
+    const existing = await repo.findMember(tx, cohortId, input.userId);
+
+    if (existing) {
+      throw conflict(
+        "User already has a membership record. Use the explicit reactivation action if eligible.",
+        {
+          code: "MEMBERSHIP_ALREADY_EXISTS",
+          fields: ["userId"],
+        },
+      );
+    }
+
+    // Count ACTIVE and SUSPENDED members against capacity.
+    if (currentCohort.capacity !== null) {
+      const taken = await repo.countSeatsInUse(tx, cohortId);
+
+      if (taken >= currentCohort.capacity) {
+        throw conflict("Cohort is at capacity", {
+          code: "COHORT_FULL",
+        });
       }
     }
-    const member = await repo.upsertAdminMember(tx, {
+
+    // Create a new administrative membership; never upsert/reactivate.
+    const member = await repo.createAdminMember(tx, {
       cohortId,
       userId: input.userId,
       expiresAt,
-      existingId: existing?.id,
     });
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
-      action: existing ? "COHORT_MEMBER_REACTIVATED" : "COHORT_MEMBER_GRANTED",
+      action: "COHORT_MEMBER_GRANTED",
       targetType: "CohortMember",
       targetId: member.id,
       metadata: {
         cohortId,
         userId: input.userId,
         expiresAt: expiresAt?.toISOString() ?? null,
-        reason: input.reason,
-        previousStatus: existing?.status ?? null,
-        previousSource: existing?.source ?? null,
+        reason: input.reason ?? null,
+        source: "ADMIN",
       },
     });
+
     return member;
   });
 }

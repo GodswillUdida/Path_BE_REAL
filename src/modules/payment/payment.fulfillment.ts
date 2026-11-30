@@ -20,12 +20,14 @@ import { withTransaction } from "@/utils/withTransaction";
 import { initializeProgress } from "../enrollment/enrollment.progress";
 import { fulfillCohortSeat } from "../cohort/cohort.seat";
 import {
+  findCohortIdsForOrder,
   findOrderItemsForFulfillment,
   findPaymentForFulfillment,
   markOrderPaid,
   markPaymentPaid,
   upsertEnrollmentForCourse,
 } from "./payment.queries";
+import * as cohortRepo from "../cohort/cohort.repo";
 
 export type FulfillAnomaly =
   | "ORDER_ALREADY_PAID"
@@ -89,11 +91,20 @@ export async function markPaidAndFulfill(
 
   const outcome = await withTransaction(
     async (tx): Promise<TxOutcome> => {
+      // Lock every cohort associated with this order before claiming payment.
+      // This serializes payment fulfillment against offer updates and other
+      // operations using the same cohort advisory lock.
+      const cohortIds = await findCohortIdsForOrder(tx, orderId);
+      await cohortRepo.lockCohorts(tx, cohortIds);
+
       if (!(await markPaymentPaid(tx, paymentId, providerPayload, payment.metadata))) {
         return { kind: "payment_already_claimed" };
       }
+
       // Payment stays PAID (money really was received); we must not grant access twice.
-      if (!(await markOrderPaid(tx, orderId))) return { kind: "order_already_paid" };
+      if (!(await markOrderPaid(tx, orderId))) {
+        return { kind: "order_already_paid" };
+      }
 
       const { anomaly, details } = await fulfillOrder(tx, orderId, userId, reference);
       // Durable ops marker on the payment row (Payment stays PAID; money was received).
@@ -182,6 +193,9 @@ export async function fulfillOrder(
       offerId: item.cohortOfferId!,
       orderItemId: item.id,
       bonusDays: item.bonusDays,
+      includesCourseAccess: item.includesCourseAccess,
+      includedCourseIds: item.includedCourseIds,
+      cohortEndsAt: item.cohortEndsAt,
     });
     if (r.kind === "full") {
       anomaly = "COHORT_FULL";

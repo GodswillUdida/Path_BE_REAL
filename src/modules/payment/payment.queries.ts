@@ -22,7 +22,6 @@ const orderForInitiation = {
   user: { select: { email: true } },
   items: {
     include: {
-      // Exactly one of pricing / cohortOffer is set on each line.
       pricing: {
         include: { course: { select: { id: true, title: true } } },
       },
@@ -30,7 +29,11 @@ const orderForInitiation = {
         select: {
           id: true,
           name: true,
-          cohort: { select: { name: true, courses: { select: { courseId: true } } } },
+          cohort: {
+            select: {
+            name: true
+           }
+          },
         },
       },
     },
@@ -140,6 +143,31 @@ export async function markOrderPaid(tx: Prisma.TransactionClient, orderId: strin
     data: { status: "PAID" },
   });
   return res.count === 1;
+}
+
+export async function findCohortIdsForOrder(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+): Promise<string[]> {
+  const rows = await tx.orderItem.findMany({
+    where: {
+      orderId,
+      cohortOfferId: { not: null },
+    },
+    select: {
+      cohortOffer: {
+        select: { cohortId: true },
+      },
+    },
+  });
+
+  return [
+    ...new Set(
+      rows.flatMap((row) =>
+        row.cohortOffer ? [row.cohortOffer.cohortId] : [],
+      ),
+    ),
+  ].sort();
 }
 
 // ─── Fulfillment / notification reads ─────────────────────────────────────────

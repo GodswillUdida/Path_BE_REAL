@@ -10,7 +10,6 @@ import type { Prisma } from "@prisma/client";
 import logger from "@/utils/logger";
 import { badRequest, forbidden, notFound } from "@/utils/errors";
 import { withTransaction } from "@/utils/withTransaction";
-import { assertCoursesPurchasableService } from "../enrollment/enrollment.service";
 import { enqueuePaymentFollowup } from "./payment.queue";
 import { enqueuePostPaymentNotifications } from "../notifications/notifcation.queue";
 import { fetchTransaction, initializeTransaction, PaystackError } from "./payment.paystack.client";
@@ -18,6 +17,7 @@ import { checkChargeMatchesPayment } from "./payment.validation";
 import { recordRejectedPaymentEvent } from "./payment.events.queries";
 import { ANOMALY_MESSAGES, fulfillOrder, markPaidAndFulfill } from "./payment.fulfillment";
 import {
+  findCohortIdsForOrder,
   createPendingPayment,
   findOrderForInitiation,
   findPaymentByReference,
@@ -28,6 +28,8 @@ import {
   markPaymentFailed,
   setPaymentAuthorizationUrl,
 } from "./payment.queries";
+import * as cohortRepo from "../cohort/cohort.repo";
+import { assertCoursesPurchasableService } from "../enrollment/enrollment.service";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -42,10 +44,19 @@ type PaymentMetadata = {
 /** Every course the order touches: bought directly or bundled in a seat. */
 function courseIdsOfOrder(order: OrderForInitiation): string[] {
   const ids = new Set<string>();
-  for (const i of order.items) {
-    if (i.pricing) ids.add(i.pricing.course.id);
-    if (i.cohortOffer) for (const c of i.cohortOffer.cohort.courses) ids.add(c.courseId);
+
+  for (const item of order.items) {
+    if (item.pricing) {
+      ids.add(item.pricing.course.id);
+    }
+
+    if (item.cohortOffer && item.includesCourseAccess) {
+      for (const courseId of item.includedCourseIds) {
+        ids.add(courseId);
+      }
+    }
   }
+
   return [...ids];
 }
 
@@ -106,8 +117,14 @@ export const initiatePaystackPayment = async (orderId: string, userId: string): 
   // ── FREE CHECKOUT: skip Paystack; no Payment row is created ───────────
   if (order.totalAmount.lte(0)) {
     const fulfilled = await withTransaction(async (tx) => {
+      // Serialize free checkout against cohort offer updates and other
+      // operations that acquire the same cohort advisory locks.
+      const cohortIds = await findCohortIdsForOrder(tx, order.id);
+      await cohortRepo.lockCohorts(tx, cohortIds);
+
       // Claim first: a concurrent duplicate request must not fulfill twice.
       if (!(await markOrderPaid(tx, order.id))) return false;
+
       await fulfillOrder(tx, order.id, userId, `free_${order.id}`);
       return true;
     });

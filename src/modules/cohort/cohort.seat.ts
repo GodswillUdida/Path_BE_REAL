@@ -1,25 +1,18 @@
+
 /**
  * cohort.seat.ts
- * Fulfillment of a paid live-class seat (called from order fulfillment,
- * inside its transaction).
+ * Fulfillment of a cohort seat inside the payment transaction.
  *
- *   live access    -> CohortMember, expiresAt = cohort.endsAt
- *   bundled content-> Enrollment (COHORT_SEAT) per CohortCourse, expiring at
- *                     cohort.endsAt + bonusDays
+ * Purchase-time snapshots determine the commercial benefits granted.
+ * Live cohort/offer state determines whether fulfillment is still allowed.
  *
- * Capacity is enforced under a per-cohort advisory lock. ACTIVE + SUSPENDED
- * members occupy capacity (suspended paid seats are not resold).
+ * Capacity is enforced under the cohort advisory lock.
  * StudentProfile is NEVER created here.
- *
- * Membership transitions on purchase:
- *   - no row            -> create ACTIVE
- *   - ACTIVE            -> idempotent success (attach orderItemId if missing)
- *   - SUSPENDED/REMOVED/EXPIRED/COMPLETED -> ineligible (no silent reactivation)
- * Admin reactivation is a separate audited path in cohort.service.
  */
 
 import type { Prisma } from "@prisma/client";
 import logger from "@/utils/logger";
+import * as cohortRepo from "./cohort.repo";
 import { grantCohortSeatEnrollment } from "../enrollment/enrollment.commands";
 
 const DAY_MS = 86_400_000;
@@ -33,15 +26,36 @@ export type SeatIneligibleReason =
   | "MEMBER_COMPLETED";
 
 export type SeatOutcome =
-  | { kind: "joined" | "already_member"; cohortId: string; newEnrollments: { id: string; courseId: string }[] }
+  | {
+    kind: "joined" | "already_member";
+    cohortId: string;
+    newEnrollments: { id: string; courseId: string }[];
+  }
   | { kind: "full"; cohortId: string }
   | { kind: "offer_unavailable"; cohortId: string }
   | { kind: "ineligible"; cohortId: string; reason: SeatIneligibleReason };
 
 export async function fulfillCohortSeat(
   tx: Prisma.TransactionClient,
-  p: { userId: string; offerId: string; orderItemId: string; bonusDays: number },
+  p: {
+    userId: string;
+    offerId: string;
+    orderItemId: string;
+    bonusDays: number;
+    includesCourseAccess: boolean | null;
+    includedCourseIds: string[];
+    cohortEndsAt: Date | null;
+  },
 ): Promise<SeatOutcome> {
+  // Read only the cohort ID needed to acquire the lock.
+  const initialOffer = await tx.cohortOffer.findUniqueOrThrow({
+    where: { id: p.offerId },
+    select: { cohortId: true },
+  });
+
+  await cohortRepo.lockCohort(tx, initialOffer.cohortId);
+
+  // Re-read all relevant state after acquiring the lock.
   const offer = await tx.cohortOffer.findUniqueOrThrow({
     where: { id: p.offerId },
     select: {
@@ -56,18 +70,21 @@ export async function fulfillCohortSeat(
           capacity: true,
           status: true,
           deletedAt: true,
-          courses: { select: { courseId: true }, orderBy: { courseId: "asc" } },
+          courses: {
+            select: { courseId: true },
+            orderBy: { courseId: "asc" },
+          },
         },
       },
     },
   });
+
   const cohort = offer.cohort;
   const now = new Date();
 
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cohort:${cohort.id}`}, 0))`;
-
   // Defensive: offer/cohort may have closed between checkout and payment.
-  // Money is already claimed as PAID upstream; report anomaly, do not grant.
+  // Payment is already claimed as PAID upstream; record an anomaly instead
+  // of granting an unavailable seat.
   if (
     cohort.deletedAt ||
     !["UPCOMING", "ACTIVE"].includes(cohort.status) ||
@@ -75,14 +92,18 @@ export async function fulfillCohortSeat(
     (offer.opensAt && offer.opensAt > now) ||
     (offer.closesAt && offer.closesAt < now)
   ) {
-    logger.error("payment.anomaly.offer_unavailable: seat offer no longer purchasable at fulfillment", {
-      userId: p.userId,
-      cohortId: cohort.id,
-      orderItemId: p.orderItemId,
-      offerActive: offer.isActive,
-      cohortStatus: cohort.status,
-      deletedAt: cohort.deletedAt,
-    });
+    logger.error(
+      "payment.anomaly.offer_unavailable: seat offer no longer purchasable at fulfillment",
+      {
+        userId: p.userId,
+        cohortId: cohort.id,
+        orderItemId: p.orderItemId,
+        offerActive: offer.isActive,
+        cohortStatus: cohort.status,
+        deletedAt: cohort.deletedAt,
+      },
+    );
+
     return { kind: "offer_unavailable", cohortId: cohort.id };
   }
 
@@ -90,14 +111,21 @@ export async function fulfillCohortSeat(
     where: { userId: p.userId },
     select: { id: true, status: true },
   });
+
   if (!profile) {
     logger.error("payment.anomaly.student_ineligible: no StudentProfile for seat", {
       userId: p.userId,
       cohortId: cohort.id,
       orderItemId: p.orderItemId,
     });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "NO_STUDENT_PROFILE" };
+
+    return {
+      kind: "ineligible",
+      cohortId: cohort.id,
+      reason: "NO_STUDENT_PROFILE",
+    };
   }
+
   if (profile.status !== "ACTIVE") {
     logger.error("payment.anomaly.student_ineligible: StudentProfile not ACTIVE", {
       userId: p.userId,
@@ -105,7 +133,12 @@ export async function fulfillCohortSeat(
       orderItemId: p.orderItemId,
       status: profile.status,
     });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "STUDENT_NOT_ACTIVE" };
+
+    return {
+      kind: "ineligible",
+      cohortId: cohort.id,
+      reason: "STUDENT_NOT_ACTIVE",
+    };
   }
 
   const existing = await tx.cohortMember.findUnique({
@@ -113,89 +146,139 @@ export async function fulfillCohortSeat(
     select: { id: true, status: true, orderItemId: true },
   });
 
-  // Never silently reactivate terminal / suspended membership via payment.
-  if (existing?.status === "SUSPENDED") {
-    logger.error("payment.anomaly.membership_ineligible: paid seat but membership is suspended", {
+  // Never silently reactivate suspended or terminal membership.
+  if (existing && existing.status !== "ACTIVE") {
+    const reasonByStatus = {
+      SUSPENDED: "MEMBER_SUSPENDED",
+      REMOVED: "MEMBER_REMOVED",
+      EXPIRED: "MEMBER_EXPIRED",
+      COMPLETED: "MEMBER_COMPLETED",
+    } as const;
+
+    const reason = reasonByStatus[existing.status];
+
+    logger.error("payment.anomaly.membership_ineligible: existing membership cannot be reactivated", {
       userId: p.userId,
       cohortId: cohort.id,
       orderItemId: p.orderItemId,
+      membershipStatus: existing.status,
     });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "MEMBER_SUSPENDED" };
-  }
-  if (existing?.status === "REMOVED") {
-    logger.error("payment.anomaly.membership_ineligible: paid seat but membership was removed", {
-      userId: p.userId,
+
+    return {
+      kind: "ineligible",
       cohortId: cohort.id,
-      orderItemId: p.orderItemId,
-    });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "MEMBER_REMOVED" };
-  }
-  if (existing?.status === "EXPIRED") {
-    logger.error("payment.anomaly.membership_ineligible: paid seat but membership is expired", {
-      userId: p.userId,
-      cohortId: cohort.id,
-      orderItemId: p.orderItemId,
-    });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "MEMBER_EXPIRED" };
-  }
-  if (existing?.status === "COMPLETED") {
-    logger.error("payment.anomaly.membership_ineligible: paid seat but membership is completed", {
-      userId: p.userId,
-      cohortId: cohort.id,
-      orderItemId: p.orderItemId,
-    });
-    return { kind: "ineligible", cohortId: cohort.id, reason: "MEMBER_COMPLETED" };
+      reason,
+    };
   }
 
+  // New orders have a non-null includesCourseAccess snapshot.
+  // Null identifies legacy orders that predate purchase snapshots.
+  const hasPurchaseSnapshot = p.includesCourseAccess !== null;
+
+  const includesCourseAccess = hasPurchaseSnapshot
+    ? p.includesCourseAccess!
+    : offer.includesCourseAccess;
+
+  const includedCourseIds = hasPurchaseSnapshot
+    ? p.includedCourseIds
+    : cohort.courses.map(({ courseId }) => courseId);
+
+  const purchasedCohortEndsAt = hasPurchaseSnapshot
+    ? p.cohortEndsAt
+    : cohort.endsAt;
+
+  let membershipId: string;
   let kind: "joined" | "already_member" = "already_member";
 
   if (!existing) {
-    if (cohort.capacity !== null) {
-      const taken = await tx.cohortMember.count({
-        where: { cohortId: cohort.id, status: { in: ["ACTIVE", "SUSPENDED"] } },
-      });
-      if (taken >= cohort.capacity) return { kind: "full", cohortId: cohort.id };
+    // The order has already transitioned to PAID, so its own pending hold
+    // no longer counts. Other unexpired pending holds still occupy capacity.
+    const taken = await cohortRepo.countSeatsInUse(tx, cohort.id);
+
+    if (cohort.capacity !== null && taken >= cohort.capacity) {
+      return { kind: "full", cohortId: cohort.id };
     }
 
-    await tx.cohortMember.create({
+    const member = await tx.cohortMember.create({
       data: {
         cohortId: cohort.id,
         userId: p.userId,
         status: "ACTIVE",
         source: "PURCHASE",
         orderItemId: p.orderItemId,
-        expiresAt: cohort.endsAt,
+        expiresAt: purchasedCohortEndsAt,
       },
+      select: { id: true }
     });
+
+    membershipId = member.id;
+
     kind = "joined";
-  } else if (existing.status === "ACTIVE") {
-    // Idempotent: same paid seat, attach orderItemId only if missing.
-    // Never rewrite source or prior orderItemId when present.
+  } else {
+    membershipId = existing.id;
+    kind = "already_member";
+    // Idempotent: attach orderItemId only if missing.
+    // Never rewrite source or an existing orderItemId.
     if (!existing.orderItemId) {
       await tx.cohortMember.update({
         where: { id: existing.id },
         data: { orderItemId: p.orderItemId },
       });
     }
-    kind = "already_member";
+  }
+
+  const existingPurchase = await tx.cohortSeatPurchase.findUnique({
+    where: { orderItemId: p.orderItemId },
+    select: {
+      id: true,
+      cohortMemberId: true,
+    },
+  });
+
+  if (existingPurchase) {
+    if (existingPurchase.cohortMemberId !== membershipId) {
+      logger.error("payment.anomaly.seat_purchase_membership_mismatch", {
+        orderItemId: p.orderItemId,
+        expectedMembershipId: membershipId,
+        actualMembershipId: existingPurchase.cohortMemberId,
+      });
+
+      throw new Error("COHORT_SEAT_PURCHASE_MEMBERSHIP_MISMATCH");
+    }
+  } else {
+    await tx.cohortSeatPurchase.create({
+      data: {
+        cohortMemberId: membershipId,
+        orderItemId: p.orderItemId,
+      },
+    });
   }
 
   const newEnrollments: { id: string; courseId: string }[] = [];
 
-  if (offer.includesCourseAccess) {
-    if (!cohort.endsAt) {
-      logger.error("COHORT_MISSING_END_DATE: bundled access granted with no expiry", { cohortId: cohort.id });
-    }
-    const until = cohort.endsAt ? new Date(cohort.endsAt.getTime() + p.bonusDays * DAY_MS) : null;
+  if (includesCourseAccess) {
+    const until = purchasedCohortEndsAt
+      ? new Date(purchasedCohortEndsAt.getTime() + p.bonusDays * DAY_MS)
+      : null;
 
-    for (const { courseId } of cohort.courses) {
-      const r = await grantCohortSeatEnrollment(tx, {
+    if (!until) {
+      logger.warn("COHORT_MISSING_END_DATE: bundled access has no expiry", {
+        cohortId: cohort.id,
+        orderItemId: p.orderItemId,
+      });
+    }
+
+    for (const courseId of includedCourseIds) {
+      const result = await grantCohortSeatEnrollment(tx, {
         userId: p.userId,
         courseId,
         cohortId: cohort.id,
         until,
       });
-      if (r.isNew) newEnrollments.push({ id: r.id, courseId });
+
+      if (result.isNew) {
+        newEnrollments.push({ id: result.id, courseId });
+      }
     }
   }
 

@@ -171,10 +171,11 @@ describe("LearningAttempt official lifecycle (DB)", () => {
     const { user, course, cohort, admin } = await seedBase();
     await testPrisma.cohortMember.create({
       data: {
-        cohortId: cohort.id,
         userId: user.id,
         status: "ACTIVE",
-        source: "ADMIN",
+        source: "PURCHASE",
+        expiresAt: cohort.endsAt,
+        cohortId: cohort.id,
       },
     });
     const enrollment = await testPrisma.enrollment.create({
@@ -185,22 +186,28 @@ describe("LearningAttempt official lifecycle (DB)", () => {
         cohortId: cohort.id,
         status: "ACTIVE",
         startedAt: new Date(),
-        expiresAt: new Date(Date.now() + 90 * 86_400_000),
+        expiresAt: cohort.endsAt,
       },
     });
 
-    const result = await testPrisma.$transaction((tx) =>
+    const r = await testPrisma.$transaction((tx) =>
       ensureAttemptsOnCohortActivation(tx, cohort.id),
     );
-    expect(result.attemptsCreated).toBeGreaterThanOrEqual(1);
-    const attempts = await testPrisma.learningAttempt.findMany({
-      where: { enrollmentId: enrollment.id, cohortId: cohort.id, isLegacy: false },
+    expect(r.attemptsCreated).toBe(1);
+
+    const attempt = await testPrisma.learningAttempt.findFirstOrThrow({
+      where: { enrollmentId: enrollment.id, cohortId: cohort.id },
     });
-    expect(attempts).toHaveLength(1);
-    expect(attempts[0].status).toBe("NOT_STARTED");
+    expect(attempt.status).toBe("NOT_STARTED");
+    expect(attempt.isLegacy).toBe(false);
+
+    const r2 = await testPrisma.$transaction((tx) =>
+      ensureAttemptsOnCohortActivation(tx, cohort.id),
+    );
+    expect(r2.attemptsCreated).toBe(0);
   });
 
-  it("progress resolution requires explicit attemptId when multiple exist", async () => {
+  it("in-progress and complete transitions; completed is immutable", async () => {
     const { user, course, cohort } = await seedBase();
     const enrollment = await testPrisma.enrollment.create({
       data: {
@@ -210,22 +217,58 @@ describe("LearningAttempt official lifecycle (DB)", () => {
         cohortId: cohort.id,
         status: "ACTIVE",
         startedAt: new Date(),
-        expiresAt: new Date(Date.now() + 90 * 86_400_000),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000),
       },
     });
-    await testPrisma.$transaction(async (tx) => {
-      await ensureOfficialCohortAttempt(tx, {
+    const { id } = await testPrisma.$transaction((tx) =>
+      ensureOfficialCohortAttempt(tx, {
         enrollmentId: enrollment.id,
         cohortId: cohort.id,
-      });
-      await tx.learningAttempt.create({
-        data: {
-          enrollmentId: enrollment.id,
-          isLegacy: true,
-          status: "IN_PROGRESS",
-          startedAt: new Date(),
-        },
-      });
+      }),
+    );
+
+    await testPrisma.$transaction((tx) => markAttemptInProgress(tx, id));
+    expect(
+      (await testPrisma.learningAttempt.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("IN_PROGRESS");
+
+    await testPrisma.$transaction((tx) => completeAttempt(tx, id));
+    expect(
+      (await testPrisma.learningAttempt.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("COMPLETED");
+
+    await expect(
+      testPrisma.$transaction((tx) => markAttemptInProgress(tx, id)),
+    ).rejects.toMatchObject({ code: "ATTEMPT_IMMUTABLE" });
+  });
+
+  it("ambiguous attempts require explicit attemptId", async () => {
+    const { user, course, cohort } = await seedBase();
+    const enrollment = await testPrisma.enrollment.create({
+      data: {
+        userId: user.id,
+        courseId: course.id,
+        source: "COHORT_SEAT",
+        status: "ACTIVE",
+        startedAt: new Date(),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000),
+      },
+    });
+    await testPrisma.learningAttempt.create({
+      data: {
+        enrollmentId: enrollment.id,
+        cohortId: cohort.id,
+        status: "IN_PROGRESS",
+        isLegacy: false,
+        startedAt: new Date(),
+      },
+    });
+    await testPrisma.learningAttempt.create({
+      data: {
+        enrollmentId: enrollment.id,
+        status: "NOT_STARTED",
+        isLegacy: false,
+      },
     });
 
     await expect(

@@ -9,9 +9,14 @@
  * Phase 2: SUSPENDED and REVOKED are never auto-reactivated by payment.
  * Suspension/restore/revoke are explicit admin transitions with durable
  * EnrollmentSuspension records.
+ *
+ * LearningAttempt: course purchase/repurchase never creates attempts.
+ * Official cohort-seat grants ensure a cohort-scoped attempt in the same
+ * transaction (idempotent).
  */
 
 import type { EnrollmentStatus, Prisma } from "@prisma/client";
+import { ensureOfficialCohortAttempt } from "./enrollment.attempt.service";
 
 const DAY_MS = 86_400_000;
 
@@ -119,6 +124,7 @@ export async function upsertEnrollmentForCourse(
       },
       select: { id: true },
     });
+    // Intentionally no LearningAttempt — purchase/repurchase never creates attempts.
     return { id: created.id, isNew: true };
   }
 
@@ -220,6 +226,9 @@ export async function grantCohortSeatEnrollment(
     );
   }
 
+  let enrollmentId: string;
+  let isNew: boolean;
+
   if (!existing) {
     const created = await tx.enrollment.create({
       data: {
@@ -233,16 +242,26 @@ export async function grantCohortSeatEnrollment(
       },
       select: { id: true },
     });
-    return { id: created.id, isNew: true };
+    enrollmentId = created.id;
+    isNew = true;
+  } else {
+    if (existing.status !== "ACTIVE" || !sameInstant(existing.expiresAt, expiresAt)) {
+      await tx.enrollment.update({
+        where: { id: existing.id },
+        data: { status: "ACTIVE", expiresAt, cohortId: params.cohortId },
+      });
+    }
+    enrollmentId = existing.id;
+    isNew = false;
   }
 
-  if (existing.status !== "ACTIVE" || !sameInstant(existing.expiresAt, expiresAt)) {
-    await tx.enrollment.update({
-      where: { id: existing.id },
-      data: { status: "ACTIVE", expiresAt },
-    });
-  }
-  return { id: existing.id, isNew: false };
+  // Official cohort-scoped attempt — same transaction as membership entitlement.
+  await ensureOfficialCohortAttempt(tx, {
+    enrollmentId,
+    cohortId: params.cohortId,
+  });
+
+  return { id: enrollmentId, isNew };
 }
 
 // ── SUSPEND / RESTORE / REVOKE ──────────────────────────────────────────────

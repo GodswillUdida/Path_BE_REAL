@@ -19,6 +19,7 @@ import logger from "@/utils/logger";
 import { withTransaction } from "@/utils/withTransaction";
 import { initializeProgress } from "../enrollment/enrollment.progress";
 import { fulfillCohortSeat } from "../cohort/cohort.seat";
+import { EnrollmentLifecycleError } from "../enrollment/enrollment.commands";
 import {
   findCohortIdsForOrder,
   findOrderItemsForFulfillment,
@@ -34,7 +35,8 @@ export type FulfillAnomaly =
   | "COHORT_FULL"
   | "STUDENT_INELIGIBLE"
   | "MEMBERSHIP_INELIGIBLE"
-  | "OFFER_UNAVAILABLE";
+  | "OFFER_UNAVAILABLE"
+  | "ENROLLMENT_LIFECYCLE_BLOCKED";
 
 export const ANOMALY_MESSAGES: Record<FulfillAnomaly, string> = {
   ORDER_ALREADY_PAID: "order was already paid; this payment needs a refund",
@@ -45,6 +47,8 @@ export const ANOMALY_MESSAGES: Record<FulfillAnomaly, string> = {
     "payment received but membership is suspended/removed/expired/completed; admin must resolve explicitly",
   OFFER_UNAVAILABLE:
     "payment received but the offer or cohort is no longer purchasable; refund or waitlist",
+  ENROLLMENT_LIFECYCLE_BLOCKED:
+    "payment received but enrollment is SUSPENDED or REVOKED; admin must restore before access is granted",
 };
 
 export interface FulfillResult {
@@ -158,8 +162,11 @@ export async function fulfillOrder(
   details: Array<{
     orderItemId: string;
     cohortId?: string;
+    courseId?: string;
     code: SeatAnomaly;
     reason?: string;
+    enrollmentId?: string;
+    status?: string;
   }>;
 }> {
   const items = await findOrderItemsForFulfillment(tx, orderId);
@@ -180,82 +187,131 @@ export async function fulfillOrder(
   const details: Array<{
     orderItemId: string;
     cohortId?: string;
+    courseId?: string;
     code: SeatAnomaly;
     reason?: string;
+    enrollmentId?: string;
+    status?: string;
   }> = [];
   let seats = 0;
   let courses = 0;
   let renewed = 0;
 
   for (const item of seatItems) {
-    const r = await fulfillCohortSeat(tx, {
-      userId,
-      offerId: item.cohortOfferId!,
-      orderItemId: item.id,
-      bonusDays: item.bonusDays,
-      includesCourseAccess: item.includesCourseAccess,
-      includedCourseIds: item.includedCourseIds,
-      cohortEndsAt: item.cohortEndsAt,
-    });
-    if (r.kind === "full") {
-      anomaly = "COHORT_FULL";
-      details.push({ orderItemId: item.id, cohortId: r.cohortId, code: "COHORT_FULL" });
-      logger.error("payment.anomaly.cohort_full: paid seat but batch is full", {
-        orderId,
-        reference,
-        cohortId: r.cohortId,
+    try {
+      const r = await fulfillCohortSeat(tx, {
+        userId,
+        offerId: item.cohortOfferId!,
         orderItemId: item.id,
+        bonusDays: item.bonusDays,
+        includesCourseAccess: item.includesCourseAccess,
+        includedCourseIds: item.includedCourseIds,
+        cohortEndsAt: item.cohortEndsAt,
       });
-      continue;
+      if (r.kind === "full") {
+        anomaly = "COHORT_FULL";
+        details.push({ orderItemId: item.id, cohortId: r.cohortId, code: "COHORT_FULL" });
+        logger.error("payment.anomaly.cohort_full: paid seat but batch is full", {
+          orderId,
+          reference,
+          cohortId: r.cohortId,
+          orderItemId: item.id,
+        });
+        continue;
+      }
+      if (r.kind === "offer_unavailable") {
+        anomaly = "OFFER_UNAVAILABLE";
+        details.push({ orderItemId: item.id, cohortId: r.cohortId, code: "OFFER_UNAVAILABLE" });
+        logger.error("payment.anomaly.offer_unavailable: paid seat but offer closed", {
+          orderId,
+          reference,
+          cohortId: r.cohortId,
+          orderItemId: item.id,
+        });
+        continue;
+      }
+      if (r.kind === "ineligible") {
+        const code = mapIneligibleReason(r.reason);
+        anomaly = code;
+        details.push({
+          orderItemId: item.id,
+          cohortId: r.cohortId,
+          code,
+          reason: r.reason,
+        });
+        logger.error("payment.anomaly.seat_ineligible: paid seat cannot be granted", {
+          orderId,
+          reference,
+          cohortId: r.cohortId,
+          orderItemId: item.id,
+          reason: r.reason,
+          code,
+        });
+        continue;
+      }
+      seats++;
+      newEnrollments.push(...r.newEnrollments);
+    } catch (e) {
+      if (e instanceof EnrollmentLifecycleError && e.code === "ENROLLMENT_LIFECYCLE_BLOCKED") {
+        anomaly = "ENROLLMENT_LIFECYCLE_BLOCKED";
+        details.push({
+          orderItemId: item.id,
+          code: "ENROLLMENT_LIFECYCLE_BLOCKED",
+          reason: e.message,
+          enrollmentId: e.enrollmentId,
+          status: e.status,
+        });
+        logger.error("payment.anomaly.enrollment_lifecycle_blocked_seat", {
+          orderId,
+          reference,
+          orderItemId: item.id,
+          enrollmentId: e.enrollmentId,
+          status: e.status,
+        });
+        continue;
+      }
+      throw e;
     }
-    if (r.kind === "offer_unavailable") {
-      anomaly = "OFFER_UNAVAILABLE";
-      details.push({ orderItemId: item.id, cohortId: r.cohortId, code: "OFFER_UNAVAILABLE" });
-      logger.error("payment.anomaly.offer_unavailable: paid seat but offer closed", {
-        orderId,
-        reference,
-        cohortId: r.cohortId,
-        orderItemId: item.id,
-      });
-      continue;
-    }
-    if (r.kind === "ineligible") {
-      const code = mapIneligibleReason(r.reason);
-      anomaly = code;
-      details.push({
-        orderItemId: item.id,
-        cohortId: r.cohortId,
-        code,
-        reason: r.reason,
-      });
-      logger.error("payment.anomaly.seat_ineligible: paid seat cannot be granted", {
-        orderId,
-        reference,
-        cohortId: r.cohortId,
-        orderItemId: item.id,
-        reason: r.reason,
-        code,
-      });
-      continue;
-    }
-    seats++;
-    newEnrollments.push(...r.newEnrollments);
   }
 
   for (const item of courseItems) {
     const pricing = item.pricing!;
-    const r = await upsertEnrollmentForCourse(tx, {
-      userId,
-      courseId: pricing.courseId,
-      pricingId: item.pricingId!,
-      orderItemId: item.id,
-      orderId,
-      accessDurationDays: pricing.accessDurationDays,
-      bonusDays: item.bonusDays,
-    });
-    courses++;
-    if (r.isNew) newEnrollments.push({ id: r.id, courseId: pricing.courseId });
-    else renewed++;
+    try {
+      const r = await upsertEnrollmentForCourse(tx, {
+        userId,
+        courseId: pricing.courseId,
+        pricingId: item.pricingId!,
+        orderItemId: item.id,
+        orderId,
+        accessDurationDays: pricing.accessDurationDays,
+        bonusDays: item.bonusDays,
+      });
+      courses++;
+      if (r.isNew) newEnrollments.push({ id: r.id, courseId: pricing.courseId });
+      else renewed++;
+    } catch (e) {
+      if (e instanceof EnrollmentLifecycleError && e.code === "ENROLLMENT_LIFECYCLE_BLOCKED") {
+        anomaly = "ENROLLMENT_LIFECYCLE_BLOCKED";
+        details.push({
+          orderItemId: item.id,
+          courseId: pricing.courseId,
+          code: "ENROLLMENT_LIFECYCLE_BLOCKED",
+          reason: e.message,
+          enrollmentId: e.enrollmentId,
+          status: e.status,
+        });
+        logger.error("payment.anomaly.enrollment_lifecycle_blocked", {
+          orderId,
+          reference,
+          orderItemId: item.id,
+          courseId: pricing.courseId,
+          enrollmentId: e.enrollmentId,
+          status: e.status,
+        });
+        continue;
+      }
+      throw e;
+    }
   }
 
   logger.info("Order fulfilled", { orderId, reference, seats, courses, renewedEnrollments: renewed, anomaly });

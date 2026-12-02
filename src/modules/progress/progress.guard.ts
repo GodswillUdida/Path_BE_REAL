@@ -1,61 +1,49 @@
-import { badRequest, notFound, unauthorized } from "@/utils/errors";
+/**
+ * Progress authorization.
+ * Ownership is not enough: enrollment must have active access window and
+ * must not be SUSPENDED/REVOKED (via hasActiveAccess).
+ */
+
+import { badRequest, forbidden, notFound, unauthorized } from "@/utils/errors";
+import { hasActiveAccess } from "@/modules/enrollment/enrollment.access";
 import { ProgressRepo } from "./progress.repo";
 
-/** Verify the enrollment belongs to the requesting user and is not expired. */
+/** Verify the enrollment belongs to the requesting user and grants active access. */
 export async function assertEnrollmentOwnership(
-    enrollmentId: string,
-    userId: string
+  enrollmentId: string,
+  userId: string,
 ) {
-    const enrollment = await ProgressRepo.findEnrollmentById(enrollmentId);
+  const enrollment = await ProgressRepo.findEnrollmentById(enrollmentId);
 
-    if (!enrollment) {
-        throw notFound("Enrollment not found.");
-    }
-    if (enrollment.userId !== userId) {
-        throw unauthorized("You do not have access to this enrollment.");
-    }
-    if (enrollment.expiresAt && enrollment.expiresAt < new Date()) {
-        throw badRequest("Enrollment has expired.");
-    }
+  if (!enrollment) {
+    throw notFound("Enrollment not found.");
+  }
+  if (enrollment.userId !== userId) {
+    throw unauthorized("You do not have access to this enrollment.");
+  }
 
-    return enrollment;
+  // Prefer full access evaluation (status + window) over expiresAt-only checks.
+  const active = hasActiveAccess(
+    {
+      status: enrollment.status,
+      startedAt: enrollment.startedAt,
+      expiresAt: enrollment.expiresAt,
+    },
+    new Date(),
+  );
+  if (!active) {
+    throw forbidden("Enrollment does not grant active access.");
+  }
+
+  return enrollment;
 }
 
 export async function assertTopicInCourse(topicId: string, courseId: string) {
-    const topic = await ProgressRepo.topicExistsInCourse(topicId, courseId);
+  const topic = await ProgressRepo.topicExistsInCourse(topicId, courseId);
 
-    if (!topic) {
-        throw badRequest("Topic not part of course");
-    }
+  if (!topic) {
+    throw badRequest("Topic not part of course");
+  }
 
-    return topic;
+  return topic;
 }
-
-/** Verify the topic belongs to a module inside the given enrollment's course. */
-// async function assertTopicBelongsToEnrollment(
-//     topicId: string,
-//     enrollmentId: string
-// ): Promise<void> {
-//     const enrollment = await ProgressRepo.topicExistsInCourse(topicId, course)
-
-//     await ProgressRepo.enrollment.findUnique({
-//         where: { id: enrollmentId },
-//         select: {
-//             course: {
-//                 select: {
-//                     modules: {
-//                         select: { topics: { select: { id: true } } },
-//                     },
-//                 },
-//             },
-//         },
-//     });
-
-//     const topicIds = enrollment?.course.modules
-//         .flatMap((m) => m.topics)
-//         .map((t) => t.id) ?? [];
-
-//     if (!topicIds.includes(topicId)) {
-//         throw badRequest("Topic does not belong to this enrollment's course.");
-//     }
-// }

@@ -6,8 +6,10 @@ export const ProgressRepo = {
       where: { id: enrollmentId },
       select: {
         userId: true,
-        expiresAt: true,
         courseId: true,
+        status: true,
+        startedAt: true,
+        expiresAt: true,
       },
     });
   },
@@ -27,26 +29,30 @@ export const ProgressRepo = {
   upsertProgress(data: {
     enrollmentId: string;
     topicId: string;
+    attemptId?: string;
     watchedSeconds?: number;
     completed: boolean;
   }) {
     return prisma.progress.upsert({
       where: {
-        enrollmentId_topicId: {
-          enrollmentId: data.enrollmentId,
+        attemptId_topicId: {
+          attemptId: data.attemptId!,
           topicId: data.topicId,
         },
       },
       create: {
-        ...data,
+        enrollmentId: data.enrollmentId,
+        topicId: data.topicId,
+        attemptId: data.attemptId ?? null,
         watchedSeconds: data.watchedSeconds ?? 0,
+        completed: data.completed,
         lastWatchedAt: new Date(),
-        // completed: percentage >= COMPLETE_THRRESHOLD
       },
       update: {
         watchedSeconds: data.watchedSeconds,
         completed: data.completed,
         lastWatchedAt: new Date(),
+        ...(data.attemptId ? { attemptId: data.attemptId } : {}),
       },
       include: {
         topic: {

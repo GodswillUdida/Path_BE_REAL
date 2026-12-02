@@ -28,7 +28,7 @@ export async function createAccessOverrideService(
     });
     if (!user) throw notFound("User not found");
 
-    const row = await tx.accessOverride.create({
+    const row = await (tx as any).accessOverride.create({
       data: {
         userId: input.userId,
         resourceType: input.resourceType,
@@ -70,11 +70,11 @@ export async function revokeAccessOverrideService(
   if (!input.reason?.trim()) throw badRequest("reason is required");
 
   return prisma.$transaction(async (tx) => {
-    const row = await tx.accessOverride.findUnique({ where: { id: input.overrideId } });
+    const row = await (tx as any).accessOverride.findUnique({ where: { id: input.overrideId } });
     if (!row) throw notFound("AccessOverride not found");
     if (row.revokedAt) return { ...row, alreadyRevoked: true };
 
-    const updated = await tx.accessOverride.update({
+    const updated = await (tx as any).accessOverride.update({
       where: { id: row.id },
       data: {
         revokedAt: new Date(),

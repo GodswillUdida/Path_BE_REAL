@@ -26,14 +26,4 @@ export const getOneEnrollment = asyncHandler(async (req: Request, res: Response)
 
   res.json({ success: true, data: enrollment });
 });
-
-// export const grantEnrollment = asyncHandler(async (req: Request, res: Response) => {
-//   const actor = requireActor(req);
-//   const key = IdempotencyKeyHeaderSchema.parse(req.header("idempotency-key"));
-//   const input = GrantEnrollmentSchema.parse(req.body);
- 
-//   const result = await grantEnrollmentService(actor, input, key["idempotency-key"]);
- 
-//   res.status(result.isNew ? 201 : 200).json({ success: true, data: result });
-// });
  

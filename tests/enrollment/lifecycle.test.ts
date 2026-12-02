@@ -3,9 +3,9 @@
  * Pure transition logic + access helpers (no DB required).
  */
 import { describe, it, expect } from "vitest";
-import { hasActiveAccess, isLifecycleBlocked } from "@/modules/enrollment/enrollment.access";
-import { computeNextExpiry } from "@/modules/enrollment/enrollment.commands";
-import { assertOverrideDuration, MAX_OVERRIDE_MS } from "@/modules/access/access.policy";
+import { hasActiveAccess, isLifecycleBlocked } from "../../src/modules/enrollment/enrollment.access";
+import { computeNextExpiry } from "../../src/modules/enrollment/enrollment.commands";
+import { assertOverrideDuration, MAX_OVERRIDE_MS } from "../../src/modules/access/access.policy";
 
 describe("hasActiveAccess", () => {
   const now = new Date("2026-06-15T12:00:00Z");

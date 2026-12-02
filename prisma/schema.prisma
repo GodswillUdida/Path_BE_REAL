@@ -301,10 +301,49 @@ model User {
   deletedChatMessages  ChatMessage[]        @relation("ChatMessageDeletedBy")
   chatReadStates       ChatReadState[]
 
-  applications Applicant[] @relation("ApplicantUser")
+  applications        Applicant[]            @relation("ApplicantUser")
+  // Enrollment suspension history
+  suspensionsCreated  EnrollmentSuspension[] @relation("EnrollmentSuspendedBy")
+  suspensionsRestored EnrollmentSuspension[] @relation("EnrollmentRestoredBy")
+
+  // Certificate revocation
+  certificatesRevoked Certificate[] @relation("CertificateRevokedBy")
+
+  // Access overrides
+  accessOverrides        AccessOverride[] @relation("AccessOverrideUser")
+  accessOverridesCreated AccessOverride[] @relation("AccessOverrideCreatedBy")
+  accessOverridesRevoked AccessOverride[] @relation("AccessOverrideRevokedBy")
 
   @@index([deletedAt])
   @@map("users")
+}
+
+model AccessOverride {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation("AccessOverrideUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  resourceType  AccessResourceType
+  resourceId    String
+  allowedAction String
+
+  reason String
+
+  createdById String
+  createdBy   User   @relation("AccessOverrideCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("AccessOverrideRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  revokeReason String?
+
+  @@index([userId, resourceType, resourceId, expiresAt])
+  @@index([expiresAt])
 }
 
 model AdminAuditLog {
@@ -481,6 +520,12 @@ model PendingRegistration {
   @@index([status, expiresAt])
 }
 
+enum SuspensionRecordStatus {
+  OPEN
+  RESTORED
+  SUPERSEDED
+}
+
 enum StudentStatus {
   ACTIVE
   SUSPENDED
@@ -635,6 +680,33 @@ model CohortSeatPurchase {
  * A class / batch of students. The targeting and authorization unit for
  * chat, live sessions and announcements.
  */
+
+model LearningAttempt {
+  id           String  @id @default(uuid())
+  enrollmentId String
+  cohortId     String?
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  cohort Cohort? @relation(fields: [cohortId], references: [id], onDelete: SetNull)
+
+  status LearningAttemptStatus @default(NOT_STARTED)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  isLegacy Boolean @default(false)
+
+  progressRecords Progress[]
+  certificate     Certificate?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([enrollmentId, status])
+  @@index([cohortId])
+}
+
 model Cohort {
   id String @id @default(uuid())
 
@@ -674,6 +746,8 @@ model Cohort {
   chatRooms           ChatRoom[]
   liveSessions        LiveSessionCohort[]
   announcementTargets AnnouncementTarget[]
+  completionPolicy    CohortCompletionPolicy @default(READ_ONLY)
+  learningAttempts    LearningAttempt[]
 
   offers          CohortOffer[]
   seatEnrollments Enrollment[]  @relation("CohortSeatEnrollments")
@@ -1398,6 +1472,22 @@ model ProgramCourse {
    * /**
    * /**
    * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
    * ORDERING: position is intentionally NOT unique. A unique position
    * makes drag-reorder swaps fail mid-transaction. Reorder inside one
    * transaction and break ties by (position, id) when reading.
@@ -1665,6 +1755,22 @@ model Topic {
    * /**
    * /**
    * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
+   * /**
    * ORDERING: position is intentionally NOT unique (see ProgramCourse).
    * SLUGS: (moduleId, slug) stays unique so findUnique accessors keep
    * working. On soft delete the service MUST suffix the slug
@@ -1861,6 +1967,7 @@ model TopicResource {
 enum EnrollmentStatus {
   ACTIVE
   EXPIRED
+  SUSPENDED
   REVOKED
 }
 
@@ -1873,6 +1980,34 @@ enum EnrollmentSource {
   ADMIN_GRANT
   /// Bundled content from a paid cohort seat; ends at cohort end + bonus.
   COHORT_SEAT
+}
+
+model EnrollmentSuspension {
+  id           String @id @default(uuid())
+  enrollmentId String
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  previousStatus    EnrollmentStatus
+  previousExpiresAt DateTime?
+
+  reason        String
+  suspendedById String
+  suspendedBy   User   @relation("EnrollmentSuspendedBy", fields: [suspendedById], references: [id], onDelete: Restrict)
+
+  suspendedAt DateTime @default(now())
+
+  restoredAt   DateTime?
+  restoredById String?
+  restoredBy   User?     @relation("EnrollmentRestoredBy", fields: [restoredById], references: [id], onDelete: SetNull)
+
+  compensatoryDays Int?
+  restoreReason    String?
+
+  status SuspensionRecordStatus @default(OPEN)
+
+  @@index([enrollmentId, status])
+  @@index([suspendedAt])
 }
 
 model Enrollment {
@@ -1969,8 +2104,10 @@ model Enrollment {
    */
   progressPercentage Float @default(0)
 
-  certificate     Certificate?
-  progressRecords Progress[]
+  certificate      Certificate[]
+  progressRecords  Progress[]
+  suspensions      EnrollmentSuspension[]
+  learningAttempts LearningAttempt[]
 
   /**
    * FUTURE:
@@ -2012,45 +2149,29 @@ model Progress {
 
   enrollmentId String
   topicId      String
-
-  completed Boolean @default(false)
-
-  /**
-   * Watched time is useful as a derived display metric.
-   * watchedRanges is the authoritative representation of coverage.
-   */
-  watchedSeconds Int? @default(0)
-
-  /**
-   * Example:
-   * [[0,120],[150,420]]
-   * Intervals should be merged by the service layer.
-   */
-  watchedRanges Json? @default("[]")
-
-  lastWatchedAt DateTime?
-
-  /**
-   * Optional cached topic duration at the time progress was recorded.
-   * Service logic should prefer Topic.durationSeconds when recalculating
-   * current course progress.
-   */
-  duration Int?
-
-  updatedAt DateTime @updatedAt
+  attemptId    String?
 
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
 
   topic Topic @relation(fields: [topicId], references: [id], onDelete: Cascade)
 
-  /**
-   * FUTURE:
-   * If you need detailed learner activity analytics, do not keep appending
-   * raw events into Progress. Add an append-only learning event model or
-   * external analytics pipeline.
-   */
+  attempt LearningAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
 
-  @@unique([enrollmentId, topicId])
+  completed Boolean @default(false)
+
+  watchedSeconds Int?  @default(0)
+  watchedRanges  Json? @default("[]")
+
+  lastWatchedAt DateTime?
+  duration      Int?
+
+  updatedAt DateTime @updatedAt
+
+  // During the transition, the old enrollment/topic unique constraint
+  // may still exist in the database. Remove it in a forward migration.
+  @@unique([attemptId, topicId])
+  @@index([enrollmentId])
+  @@index([attemptId])
 }
 
 // ============================================================
@@ -2168,6 +2289,7 @@ model Order {
    * Do not mix gateway payment state and order lifecycle forever.
    */
 
+  @@index([userId, idempotencyKey])
   @@index([userId])
   @@index([email])
   @@index([isFreeOrder])
@@ -2246,28 +2368,29 @@ model OrderItem {
 model Certificate {
   id String @id @default(uuid())
 
-  enrollmentId String @unique
+  enrollmentId String
 
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
 
+  attemptId String? @unique
+
+  attempt LearningAttempt? @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
   issuedAt DateTime @default(now())
 
-  url String
-
+  url          String
   verification String @unique
 
-  /**
-   * Historical snapshot.
-   * The course title may change after issuance.
-   */
   courseTitleAtIssuance String
 
-  /**
-   * FUTURE:
-   * Add learnerNameAtIssuance and certificateNumber before production
-   * certificate issuance becomes legally/operationally important.
-   * Also add revokedAt/revocationReason rather than deleting certificates.
-   */
+  revokedAt        DateTime?
+  revocationReason String?
+
+  revokedById String?
+  revokedBy   User?   @relation("CertificateRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([enrollmentId])
+  @@index([revokedAt])
 }
 
 // ============================================================
@@ -2387,6 +2510,26 @@ enum CourseStatus {
   ARCHIVED
 }
 
+enum CohortCompletionPolicy {
+  READ_ONLY
+  ACTIVE
+  CLOSED
+}
+
+enum LearningAttemptStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum AccessResourceType {
+  COURSE
+  TOPIC
+  COHORT
+  LIVE_SESSION
+}
+
 /**
  * Role is the ACCOUNT type, not the registered-student flag.
  * `student` = any learner account (public buyer OR registered student).
@@ -2397,6 +2540,7 @@ enum Role {
   instructor
   admin
   superadmin
+  support
 }
 
 enum PaymentStatus {

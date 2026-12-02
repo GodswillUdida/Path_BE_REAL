@@ -1,7 +1,6 @@
 // certificate.controller.ts
 import { Request, Response } from "express";
 import { CertificateService } from "./certificate.service";
-import { success } from "zod";
 
 export const issueCertificateController = async (req: Request, res: Response) => {
     const { enrollmentId } = req.body;

@@ -1,5 +1,7 @@
 // queues/registry.ts
 
+import { STUDENT_IMPORT_QUEUE } from "@/modules/student/student.import.queue";
+
 export const QUEUE_NAMES = {
   TOPIC_VIDEO: "topic-video-processing",
   COURSE_VIDEO_PREVIEW: "course-video-preview",
@@ -13,6 +15,7 @@ export const QUEUE_NAMES = {
   NOTIFICATIONS: "notifications",
   // Delayed jobs that expire unpaid orders (was borrowing COURSE_ANALYTICS).
   ORDER_EXPIRY: "order-expiry",
+  STUDENT_IMPORT:'student-import'
 } as const;
 
 export type QueueName =

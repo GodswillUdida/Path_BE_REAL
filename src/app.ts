@@ -38,6 +38,27 @@ import { cohortAdminRouter, cohortPublicRouter } from "./modules/cohort/cohort.r
 import { bunnyWebhookController } from "./modules/topic/topic.controller";
 import { redisHealthCheck } from "./lib/queues/redis-health";
 
+import communityRoutes from "./modules/community/community.routes";
+import notificationRoutes from "./modules/notifications/notification.routes";
+import {
+  announcementAdminRouter,
+  cohortAnnouncementRouter,
+  announcementStudentRouter,
+} from "./modules/announcement/announcement.routes";
+import {
+  liveSessionAdminRouter,
+  liveSessionMemberRouter,
+} from "./modules/live-session/live-session.routes";
+import {
+  chatRouter,
+  chatAdminRouter,
+  cohortChatRouter,
+} from "./modules/chat/chat.routes";
+import {
+  attendanceStudentRouter,
+  attendanceAdminRouter,
+} from "./modules/attendance/attendance.routes";
+
 const app: Application = express();
 const isProduction = process.env.NODE_ENV === "production";
 const BODY_LIMIT = "1mb";
@@ -104,6 +125,20 @@ app.use(`${API_PREFIX}/certificate`, certificateRoutes);
 app.use(`${API_PREFIX}/intake`, intakeRoutes);
 app.use(`${API_PREFIX}/cohorts`, cohortPublicRouter);
 app.use(`${API_PREFIX}/admin/cohorts`, cohortAdminRouter);
+
+// Phase 3 — Cohort Community Ecosystem
+app.use(`${API_PREFIX}/community`, communityRoutes);
+app.use(`${API_PREFIX}/notifications`, notificationRoutes);
+app.use(`${API_PREFIX}/admin/announcements`, announcementAdminRouter);
+app.use(`${API_PREFIX}/cohorts/:cohortId/announcements`, cohortAnnouncementRouter);
+app.use(`${API_PREFIX}/announcements`, announcementStudentRouter);
+app.use(`${API_PREFIX}/admin/live-sessions`, liveSessionAdminRouter);
+app.use(`${API_PREFIX}/live-sessions`, liveSessionMemberRouter);
+app.use(`${API_PREFIX}/chat`, chatRouter);
+app.use(`${API_PREFIX}/admin/chat`, chatAdminRouter);
+app.use(`${API_PREFIX}/cohorts/:cohortId/chat`, cohortChatRouter);
+app.use(`${API_PREFIX}/attendance`, attendanceStudentRouter);
+app.use(`${API_PREFIX}/admin/attendance`, attendanceAdminRouter);
 
 app.post(`${API_PREFIX}/webhooks/bunny`, bunnyWebhookController);
 

@@ -3,7 +3,7 @@ import { authGuard } from "@/middleware/authGuard";
 import * as ctrl from "./notification.controller";
 
 /**
- * Authenticated notification inbox.
+ * In-app notification inbox.
  * Mount at /api/v1/notifications
  */
 const router = Router();

@@ -72,9 +72,9 @@ export type ApplicantDetail = Prisma.ApplicantGetPayload<{
 }>;
 
 /**
- * Applicant (PENDING) + StudentProfile for an ALREADY VERIFIED user.
- * Runs inside the caller's transaction so pending-registration finalization
- * can create User + Applicant + StudentProfile atomically.
+ * Applicant (PENDING) + StudentProfile for an application account.
+ * Runs inside the caller's transaction so account + Applicant + StudentProfile
+ * are committed atomically. Email verification may be deferred.
  * New profiles start ACTIVE. Existing profile status and registration source
  * are preserved: applying never reactivates SUSPENDED, ALUMNI or WITHDRAWN
  * students. Never creates CohortMember or Enrollment.

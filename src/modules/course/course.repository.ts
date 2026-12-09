@@ -190,9 +190,9 @@ function buildCourseWhereInput(
 // READ
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function findCourseById(id: string): Promise<CourseDetail | null> {
-  return prisma.course.findUnique({
-    where: { id, deletedAt: null },
+export async function findCourseById(id: string, includeUnpublished = true): Promise<CourseDetail | null> {
+  return prisma.course.findFirst({
+    where: { id, deletedAt: null, ...(!includeUnpublished ? { status: "PUBLISHED" } : {}) },
     select: COURSE_DETAIL_SELECT,
   });
 }
@@ -200,11 +200,13 @@ export async function findCourseById(id: string): Promise<CourseDetail | null> {
 export async function findCourseBySlugAndProgram(
   programSlug: string,
   courseSlug: string,
+  includeUnpublished = true,
 ): Promise<CourseDetail | null> {
   return prisma.course.findFirst({
     where: {
       slug: courseSlug,
       deletedAt: null,
+      ...(!includeUnpublished ? { status: "PUBLISHED" } : {}),
       programs: { some: { program: { slug: programSlug } } },
     },
     select: COURSE_DETAIL_SELECT,
@@ -213,6 +215,7 @@ export async function findCourseBySlugAndProgram(
 
 export async function findCourseBySlug(
   courseSlug: string,
+  includeUnpublished = true,
 ): Promise<CourseDetail | null> {
   // Course.slug is now scoped uniquely per-course-globally still (per the
   // new schema: `slug String @unique` at the Course level — it did NOT
@@ -224,6 +227,7 @@ export async function findCourseBySlug(
     where: {
       slug: courseSlug,
       deletedAt: null,
+      ...(!includeUnpublished ? { status: "PUBLISHED" } : {}),
     },
     select: COURSE_DETAIL_SELECT,
   });

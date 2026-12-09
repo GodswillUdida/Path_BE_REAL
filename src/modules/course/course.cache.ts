@@ -88,6 +88,13 @@ export async function getCachedCourseDetail(id: string): Promise<CourseDetail | 
 }
 
 export async function setCachedCourseDetail(course: CourseDetail): Promise<void> {
+  // Public cache must never contain draft or archived courses. Admin reads
+  // bypass this cache; invalidation clears any formerly published entry.
+  if (course.status !== "PUBLISHED") {
+    await invalidateCourse(course.id, course.slug);
+    return;
+  }
+
   // Cache under both id and slug — slug-based lookups are hot (public course pages)
   await Promise.all([
     cacheSet(detailKey(course.id),   course, TTL.DETAIL),

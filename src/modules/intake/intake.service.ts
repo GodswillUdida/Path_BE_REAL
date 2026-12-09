@@ -115,15 +115,20 @@ export const registerApplicantService = async (
       });
     }
 
-    const passwordHash = await hashPassword(input.password);
-    const { password: _password, ...applicationInput } = input;
+    const password = input.password;
+    if (!password) {
+      throw badRequest("Password is required to create your account", {
+        code: "PASSWORD_REQUIRED",
+      });
+    }
+    const passwordHash = await hashPassword(password);
 
     try {
       const created = await prisma.$transaction(
         async (tx) => {
           const user = await tx.user.create({
             data: {
-              name: applicationInput.fullName,
+              name: input.fullName,
               email,
               // Email verification is deferred. Do not represent this address
               // as verified; application-created accounts have a scoped login
@@ -142,12 +147,12 @@ export const registerApplicantService = async (
 
           const paperSelections = await resolveApplicantPaperSelection(
             tx,
-            applicationInput.programId,
-            applicationInput.papers,
+            input.programId,
+            input.papers,
           );
           const applicant = await insertApplicantWithProfile(
             tx,
-            { ...applicationInput, email },
+            input,
             user.id,
             paperSelections,
           );

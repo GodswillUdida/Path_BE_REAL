@@ -51,7 +51,7 @@ describe("resolveApplicantPaperSelection", () => {
       where: {
         programId,
         courseId: { in: [courseId] },
-        course: { deletedAt: null },
+        course: { is: { deletedAt: null } },
       },
       select: { courseId: true, course: { select: { title: true } } },
     });

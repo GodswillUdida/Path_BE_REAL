@@ -66,6 +66,7 @@ export const createApplicantSchema = z.object({
     .trim()
     .optional(),
   isNewStudent: z.boolean().default(true),
+  programId: z.string().uuid("Select a valid programme"),
   level: z
     .string()
     .max(50, "Level must not exceed 50 characters")
@@ -82,9 +83,13 @@ export const createApplicantSchema = z.object({
     .trim()
     .optional(),
   documents: z.array(z.string().url("Invalid document URL")).optional(),
+  // The client submits course IDs, never client-controlled paper names.
   papers: z
-    .array(z.string().min(1, "Paper name is required").max(100).trim())
-    .min(1, "At least one paper is required"),
+    .array(z.string().uuid("Select a valid course"))
+    .min(1, "At least one course is required")
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "A course can only be selected once",
+    }),
   employment: employmentSchema,
   sponsor: sponsorSchema,
   // Password is accepted only on /register/verify (after email ownership).

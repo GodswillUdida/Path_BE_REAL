@@ -31,7 +31,7 @@ describe("resolveApplicantPaperSelection", () => {
 
     await expect(
       resolveApplicantPaperSelection(tx, programId, [courseId]),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    ).rejects.toMatchObject({ status: 400, code: "BAD_REQUEST" });
     expect(tx.program.findFirst).toHaveBeenCalledWith({
       where: { id: programId, status: "PUBLISHED", deletedAt: null },
       select: { id: true },
@@ -46,7 +46,7 @@ describe("resolveApplicantPaperSelection", () => {
 
     await expect(
       resolveApplicantPaperSelection(tx, programId, [courseId]),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    ).rejects.toMatchObject({ status: 400, code: "BAD_REQUEST" });
     expect(tx.programCourse.findMany).toHaveBeenCalledWith({
       where: {
         programId,

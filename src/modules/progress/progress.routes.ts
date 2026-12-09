@@ -8,6 +8,8 @@ const r = Router();
 
 r.post("/", authGuard, upsertProgressController);
 
+r.get("/summary", authGuard, getProgressSummaryController);
+
 r.patch("/:enrollmentId/topics/:topicId/complete", authGuard, markTopicCompleteController);
 
 r.get("/:enrollmentId", authGuard, getEnrollmentProgressController);
@@ -23,8 +25,6 @@ r.delete(
     authGuard,
     resetProgressController
 );
-
-r.get("/summary", authGuard, getProgressSummaryController);
 
 r.get(
     "/admin/courses/:courseId",

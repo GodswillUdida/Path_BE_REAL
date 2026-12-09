@@ -19,6 +19,7 @@ import {
 } from "./topic.schema";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { badRequest } from "../../utils/errors";
+import { requireActor } from "../../utils/requireActor";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -74,6 +75,7 @@ export const createTopicController = asyncHandler(
       body,
       video,
       resourceFiles,
+      requireActor(req),
       idempotencyKey,
     );
 
@@ -108,7 +110,7 @@ export const updateTopicController = asyncHandler(
 
     const { resourceFiles } = extractFiles(req);
 
-    await svc.updateTopic(id, body, resourceFiles);
+    await svc.updateTopic(id, body, resourceFiles, requireActor(req));
 
     res.json({ success: true, message: "Topic updated" });
   },
@@ -122,7 +124,7 @@ export const updateTopicController = asyncHandler(
 export const deleteTopicController = asyncHandler(
   async (req: Request, res: Response) => {
     const { id } = topicParamsSchema.parse(req.params);
-    await svc.deleteTopic(id);
+    await svc.deleteTopic(id, requireActor(req));
     res.json({ success: true, message: "Topic deleted" });
   },
 );

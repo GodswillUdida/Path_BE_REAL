@@ -13,7 +13,7 @@
  * explicit path segments to avoid param collisions between moduleId and id.
  */
 
-import { raw, Router } from "express";
+import { Router } from "express";
 import * as ctrl from "./topic.controller";
 import { authGuard } from "../../middleware/authGuard";
 import { roleGuard } from "../../middleware/roleGuard";
@@ -27,29 +27,18 @@ const router = Router({ mergeParams: true });
 const staff = roleGuard("admin", "superadmin", "instructor");
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Webhooks (no auth — signature verified inside the controller)
-// Must be registered with raw body parser before any JSON parser middleware.
-// ─────────────────────────────────────────────────────────────────────────────
-
-router.post(
-  "/webhooks/bunny",
-  raw({ type: "application/json", limit: "1mb" }),
-  ctrl.bunnyWebhookController,
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Module-scoped reads / writes
 // GET  /api/topics/module/:moduleId
 // POST /api/topics/module/:moduleId
 // ─────────────────────────────────────────────────────────────────────────────
 
 router.get(
-  "/:moduleId",
+  "/module/:moduleId",
   ctrl.listTopicsController,
 );
 
 router.post(
-  "/topics/:moduleId",
+  "/module/:moduleId",
   createTopicRateLimiter,
   authGuard,
   staff,

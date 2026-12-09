@@ -146,8 +146,8 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
     });
   }
 
-  // Ada applied through the app: auto-approved, linked to her account, a
-  // picked batch, and real courses chosen from the backend list.
+  // Ada submitted a pending application. Her verified account is linked to
+  // an active StudentProfile; staff approval remains a separate decision.
   const adaApplicantId = sid("applicant:ada");
   await db.applicant.upsert({
     where: { id: adaApplicantId },

@@ -5,7 +5,6 @@ import {
   StudentStatus,
   type Prisma,
 } from "@prisma/client";
-import { resolveApplicantPaperSelection } from "./intake.selection";
 import {
   CreateApplicantInput,
   UpdateApplicantInput,
@@ -168,21 +167,6 @@ export async function insertApplicantWithProfile(
   return full;
 }
 
-export async function createApplicantWithProfile(
-  prisma: PrismaClient,
-  data: CreateApplicantInput,
-  userId: string,
-): Promise<ApplicantDetail> {
-  return prisma.$transaction(async (tx) => {
-    const paperSelections = await resolveApplicantPaperSelection(
-      tx,
-      data.programId,
-      data.papers,
-    );
-    return insertApplicantWithProfile(tx, data, userId, paperSelections);
-  });
-}
-
 export async function getApplicantById(prisma: PrismaClient, id: string) {
   return prisma.applicant.findUnique({
     where: { id },
@@ -253,22 +237,12 @@ export async function listApplicants(
 }
 
 export async function updateApplicant(
-  prisma: PrismaClient,
+  tx: Tx,
   id: string,
   data: UpdateApplicantInput,
+  paperSelections?: Array<{ courseId: string; paperName: string }>,
 ) {
-  return prisma.$transaction(async (tx: Tx) => {
     const { employment, sponsor, papers, programId, ...mainData } = data;
-    const existing = await tx.applicant.findUniqueOrThrow({
-      where: { id },
-      select: { programId: true },
-    });
-    const effectiveProgramId = programId ?? existing.programId;
-    const paperSelections =
-      papers !== undefined
-        ? await resolveApplicantPaperSelection(tx, effectiveProgramId ?? "", papers)
-        : undefined;
-
     const applicant = await tx.applicant.update({
       where: { id },
       data: {
@@ -319,7 +293,6 @@ export async function updateApplicant(
     }
 
     return applicant;
-  });
 }
 
 export async function updateApplicantStatus(

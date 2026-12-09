@@ -91,6 +91,7 @@ export function issueTokens(
   res: Response,
   result: AuthResult,
   statusCode = 200,
+  extra: Record<string, unknown> = {},
 ) {
   const accessToken = result.tokens.accessToken;
   const refreshToken = result.tokens.refreshToken;
@@ -99,6 +100,7 @@ export function issueTokens(
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, REFRESH_COOKIE_OPTIONS);
 
   return res.status(statusCode).json({
+    ...extra,
     success: true,
     // accessToken: result.tokens.accessToken,
     user: result.user,

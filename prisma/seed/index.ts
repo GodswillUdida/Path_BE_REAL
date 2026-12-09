@@ -33,6 +33,7 @@ import { seedStudents } from "./steps/04-students";
 import { seedLive } from "./steps/05-live";
 import { seedCommunity } from "./steps/06-community";
 import { seedAudit } from "./steps/07-audit";
+import { verifySeed } from "./steps/08-verify";
 
 // Order matters: each step reads what earlier steps put in the context.
 const STEPS: { name: string; run: SeedStep }[] = [
@@ -43,6 +44,7 @@ const STEPS: { name: string; run: SeedStep }[] = [
   { name: "live", run: seedLive },
   { name: "community", run: seedCommunity },
   { name: "audit", run: seedAudit },
+  { name: "verify", run: verifySeed },
 ];
 
 async function main(): Promise<void> {

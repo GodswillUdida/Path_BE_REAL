@@ -182,11 +182,10 @@ export async function verifyEmail(
     }),
   );
 
-  // LEGACY: accounts created by the old register-before-verify intake flow hold a
-  // StudentProfile while unverified, and the password was chosen by whoever
-  // submitted the form, who may not own this mailbox. The mailbox owner has now
-  // proven control, so discard that password; they set their own via
-  // "forgot password". New-flow accounts are created verified and never reach here.
+  // Application accounts may be usable before mailbox ownership is proven.
+  // Once the mailbox owner verifies the address, discard the original password
+  // so an applicant who supplied someone else's email cannot retain access.
+  // The verified owner can establish their own password through password reset.
   if (user.studentProfile) {
     await authRepository.clearCredentialPasswords(user.id);
     logger.warn("LEGACY_UNVERIFIED_STUDENT_CREDENTIALS_CLEARED", { userId: user.id });
@@ -232,7 +231,16 @@ export async function authenticate(
   if (!user || !passwordHash || !match) {
     throw unauthorized("Invalid email or password");
   }
-  if (!user.emailVerified) throw unauthorized("Email not verified");
+  // Email verification is temporarily deferred for applicants. Permit
+  // password login only for an ACTIVE application-created StudentProfile;
+  // all other unverified accounts must complete the normal verification flow.
+  const mayLoginBeforeEmailVerification =
+    user.studentProfile?.status === "ACTIVE" &&
+    user.studentProfile.registrationSource === "APPLICATION";
+
+  if (!user.emailVerified && !mayLoginBeforeEmailVerification) {
+    throw unauthorized("Email not verified");
+  }
 
   const { accounts: _accounts, ...sessionUser } = user;
   return createSessionAndTokens(sessionUser, meta, "credentials");

@@ -28,6 +28,7 @@ import {
   type PendingRow,
 } from "./pending-registration.repo";
 import { findApplicantByEmail, findUserIdentityByEmail, insertApplicantWithProfile, type ApplicantDetail } from "./intake.repo";
+import { resolveApplicantPaperSelection } from "./intake.selection";
 import type { CreateApplicantInput } from "./intake.types";
 import { envConfig } from "@/config/envConfig";
 
@@ -199,7 +200,18 @@ export async function verifyPendingRegistration(
           select: { id: true },
         });
 
-        const applicant = await insertApplicantWithProfile(tx, { ...form, email: row.email }, created.id);
+        const application = { ...form, email: row.email };
+        const paperSelections = await resolveApplicantPaperSelection(
+          tx,
+          application.programId,
+          application.papers,
+        );
+        const applicant = await insertApplicantWithProfile(
+          tx,
+          application,
+          created.id,
+          paperSelections,
+        );
         await scrubCompleted(tx, row.id, { userId: created.id, applicantId: applicant.id });
 
         const user = await tx.user.findUniqueOrThrow({ where: { id: created.id }, select: sessionUserSelect });

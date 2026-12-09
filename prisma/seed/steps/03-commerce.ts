@@ -28,6 +28,9 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
   let created = 0;
   let skipped = 0;
 
+  const insertOrderAtomically = (spec: Parameters<typeof insertOrder>[1]) =>
+    db.$transaction((tx) => insertOrder(tx, spec));
+
   const once = async (key: string, run: () => Promise<void>): Promise<void> => {
     if (await orderExists(db, key)) {
       skipped++;
@@ -235,6 +238,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
           progressPercentage: 8,
         },
       });
+      await seedProgress(tx, sid("enrollment:purchase-jane-bookkeeping-revoked"), course, 0.08);
     });
   });
 
@@ -282,6 +286,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
           progressPercentage: 60,
         },
       });
+      await seedProgress(tx, sid("enrollment:purchase-test-payroll-stale"), course, 0.6);
     });
   });
 
@@ -329,6 +334,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
           progressPercentage: 55,
         },
       });
+      await seedProgress(tx, sid("enrollment:purchase-jane-audit-expired"), course, 0.55);
     });
   });
 
@@ -339,7 +345,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
     const pricing = course.pricings["30"];
     const createdAt = daysAgo(0);
 
-    await insertOrder(db, {
+    await insertOrderAtomically({
       key: "checkout-test-taxation-pending",
       user,
       createdAt,
@@ -366,7 +372,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
     const pricing = course.pricings["90"];
     const createdAt = daysAgo(3);
 
-    await insertOrder(db, {
+    await insertOrderAtomically({
       key: "checkout-jane-stale-pending",
       user,
       createdAt,
@@ -393,7 +399,7 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
     const pricing = course.pricings["30"];
     const createdAt = daysAgo(2);
 
-    await insertOrder(db, {
+    await insertOrderAtomically({
       key: "checkout-lifetime-corporate-failed",
       user,
       createdAt,
@@ -467,5 +473,19 @@ export async function seedCommerce(ctx: SeedCtx): Promise<void> {
     });
   });
 
-  console.log(`  commerce: ${created} scenarios created, ${skipped} already present`);
+  const progressFixtures = [
+    ["purchase-test-accounting-30", "accounting-basics", 0.42],
+    ["purchase-lifetime-analysis", "financial-analysis", 1],
+    ["purchase-jane-excel-free", "excel-for-accountants", 0.25],
+    ["purchase-jane-bookkeeping-revoked", "bookkeeping-essentials", 0.08],
+    ["purchase-test-payroll-stale", "payroll-management", 0.6],
+    ["purchase-jane-audit-expired", "audit-fundamentals", 0.55],
+  ] as const;
+  for (const [key, slug, fraction] of progressFixtures) {
+    const enrollmentId = sid(`enrollment:${key}`);
+    const enrollment = await db.enrollment.findUnique({ where: { id: enrollmentId }, select: { id: true } });
+    if (enrollment) await seedProgress(db, enrollment.id, ctx.courses[slug], fraction);
+  }
+
+  console.log(`  commerce: ${created} scenarios created, ${skipped} already present; progress reconciled`);
 }

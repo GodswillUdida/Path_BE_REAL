@@ -29,12 +29,21 @@ const applicantDetailSelect = {
   documents: true,
   status: true,
   userId: true,
+  programId: true,
+  program: { select: { id: true, title: true, slug: true } },
   cohortOfferId: true,
   approvedAt: true,
   autoApproved: true,
   createdAt: true,
   updatedAt: true,
-  papers: { select: { id: true, paperName: true } },
+  papers: {
+    select: {
+      id: true,
+      paperName: true,
+      courseId: true,
+      course: { select: { id: true, title: true, code: true } },
+    },
+  },
   employment: {
     select: { id: true, placeOfWork: true, position: true },
   },
@@ -63,16 +72,18 @@ export type ApplicantDetail = Prisma.ApplicantGetPayload<{
 }>;
 
 /**
- * Applicant (PENDING) + StudentProfile (ACTIVE) for an ALREADY VERIFIED user.
- * Runs inside the caller's transaction so pending-registration finalization
- * can create User + Applicant + StudentProfile atomically.
- * Never creates CohortMember or Enrollment. An existing profile's status is
- * never changed here (a SUSPENDED student is not reactivated by applying).
+ * Applicant (PENDING) + StudentProfile for an application account.
+ * Runs inside the caller's transaction so account + Applicant + StudentProfile
+ * are committed atomically. Email verification may be deferred.
+ * New profiles start ACTIVE. Existing profile status and registration source
+ * are preserved: applying never reactivates SUSPENDED, ALUMNI or WITHDRAWN
+ * students. Never creates CohortMember or Enrollment.
  */
 export async function insertApplicantWithProfile(
   tx: Tx,
   data: CreateApplicantInput,
   userId: string,
+  paperSelections: Array<{ courseId: string; paperName: string }>,
 ): Promise<ApplicantDetail> {
   const existingProfile = await tx.studentProfile.findUnique({
     where: { userId },
@@ -96,6 +107,7 @@ export async function insertApplicantWithProfile(
       lectureCenter: data.lectureCenter || null,
       previousCenter: data.previousCenter || null,
       isNewStudent: data.isNewStudent,
+      programId: data.programId,
       level: data.level || null,
       careerChallenges: data.careerChallenges || null,
       referredBy: data.referredBy || null,
@@ -105,7 +117,7 @@ export async function insertApplicantWithProfile(
       cohortOfferId: data.cohortOfferId || null,
       papers: {
         createMany: {
-          data: data.papers.map((paperName) => ({ paperName })),
+          data: paperSelections,
         },
       },
       employment: data.employment
@@ -139,9 +151,11 @@ export async function insertApplicantWithProfile(
       registrationSource: StudentRegistrationSource.APPLICATION,
       status: StudentStatus.ACTIVE,
     },
+    // Do not rewrite the standing or original registration provenance of an
+    // existing profile. In particular, application submission is not a
+    // reactivation operation.
     update: {
       applicantId: applicant.id,
-      registrationSource: StudentRegistrationSource.APPLICATION,
     },
   });
 
@@ -151,14 +165,6 @@ export async function insertApplicantWithProfile(
   });
   if (!full) throw new Error("APPLICANT_CREATE_FAILED");
   return full;
-}
-
-export async function createApplicantWithProfile(
-  prisma: PrismaClient,
-  data: CreateApplicantInput,
-  userId: string,
-): Promise<ApplicantDetail> {
-  return prisma.$transaction((tx) => insertApplicantWithProfile(tx, data, userId));
 }
 
 export async function getApplicantById(prisma: PrismaClient, id: string) {
@@ -231,13 +237,19 @@ export async function listApplicants(
 }
 
 export async function updateApplicant(
-  prisma: PrismaClient,
+  tx: Tx,
   id: string,
   data: UpdateApplicantInput,
+  paperSelections?: Array<{ courseId: string; paperName: string }>,
 ) {
-  return prisma.$transaction(async (tx: Tx) => {
-    const { employment, sponsor, papers, ...mainData } = data;
-    const applicant = await tx.applicant.update({ where: { id }, data: mainData });
+    const { employment, sponsor, papers, programId, ...mainData } = data;
+    const applicant = await tx.applicant.update({
+      where: { id },
+      data: {
+        ...mainData,
+        ...(programId !== undefined ? { programId } : {}),
+      },
+    });
 
     if (employment !== undefined) {
       const existingEmployment = await tx.employmentInfo.findUnique({
@@ -275,13 +287,12 @@ export async function updateApplicant(
       await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
       if (papers.length > 0) {
         await tx.applicantPaper.createMany({
-          data: papers.map((paperName) => ({ applicantId: id, paperName })),
+          data: paperSelections!.map((paper) => ({ applicantId: id, ...paper })),
         });
       }
     }
 
     return applicant;
-  });
 }
 
 export async function updateApplicantStatus(

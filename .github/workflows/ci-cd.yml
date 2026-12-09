@@ -60,6 +60,9 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm exec prisma generate
 
+      - name: Type check seed scripts
+        run: pnpm typecheck:seed
+
       - name: Type check
         run: pnpm typecheck
 

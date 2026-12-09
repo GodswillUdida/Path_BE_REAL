@@ -9,6 +9,7 @@ export interface CreateApplicantInput {
   lectureCenter?: string;
   previousCenter?: string;
   isNewStudent: boolean;
+  programId: string;
   level?: string;
   careerChallenges?: string;
   referredBy?: string;
@@ -40,6 +41,7 @@ export interface UpdateApplicantInput {
   careerChallenges?: string;
   referredBy?: string;
   documents?: string[];
+  programId?: string;
   papers?: string[];
   employment?: {
     placeOfWork?: string;
@@ -69,10 +71,19 @@ export interface ApplicantResponse {
   documents: string[];
   status: ApplicantStatus;
   userId: string | null;
+  programId: string | null;
+  program: { id: string; title: string; slug: string } | null;
   cohortOfferId: string | null;
+  approvedAt: Date | null;
+  autoApproved: boolean;
   createdAt: Date;
   updatedAt: Date;
-  papers: Array<{ id: string; paperName: string }>;
+  papers: Array<{
+    id: string;
+    paperName: string;
+    courseId: string | null;
+    course: { id: string; title: string; code: string } | null;
+  }>;
   employment?: {
     id: string;
     placeOfWork: string | null;
@@ -92,7 +103,6 @@ export interface ApplicantResponse {
     registrationSource: string;
     userId: string;
   } | null;
-  emailVerificationRequired?: boolean;
 }
 
 export interface ListApplicantsQuery {

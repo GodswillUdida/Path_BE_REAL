@@ -54,7 +54,7 @@ export async function seedLive(ctx: SeedCtx): Promise<void> {
   for (const [key, a] of Object.entries(accounts) as [Account, (typeof accounts)[Account]][]) {
     const row = await db.meetingAccount.upsert({
       where: { provider_label: { provider: a.provider, label: a.label } },
-      update: {},
+      update: { accountEmail: a.email, isActive: true },
       create: { id: sid(`meetingAccount:${key}`), provider: a.provider, label: a.label, accountEmail: a.email, isActive: true },
       select: { id: true },
     });

@@ -17,6 +17,9 @@ export interface OrderItemSpec {
   unitPrice: Prisma.Decimal | number | string;
   bonusDays: number;
   quantity?: number;
+  includesCourseAccess?: boolean;
+  includedCourseIds?: string[];
+  cohortEndsAt?: Date | null;
 }
 export interface PaymentEventSpec {
   type: "charge.success" | "charge.failed" | "refund.processed";
@@ -87,6 +90,9 @@ export async function insertOrder(db: Db, o: InsertOrderOpts): Promise<{ orderId
       pricingId: i.pricingId ?? null, cohortOfferId: i.cohortOfferId ?? null,
       unitPrice: new Prisma.Decimal(i.unitPrice), quantity: i.quantity ?? 1,
       bonusDays: i.bonusDays, createdAt: o.createdAt,
+      includesCourseAccess: i.includesCourseAccess ?? null,
+      includedCourseIds: i.includedCourseIds ?? [],
+      cohortEndsAt: i.cohortEndsAt ?? null,
     })),
   });
 

@@ -8,7 +8,7 @@ export const BULK_STUDENTS = 12;
 if (BULK_STUDENTS < 11) throw new Error("BULK_STUDENTS must be >= 11 (04 references student01..student11)");
 
 export const SIZES = {
-  bulkStudents: 8,
+  bulkStudents: BULK_STUDENTS,
   modulesPerCourse: { min: 4, max: 7 },
   topicsPerModule: { min: 3, max: 6 },
 } as const;

@@ -75,9 +75,9 @@ datasource db {
  * |     It does NOT mean registered student. Registered student =
  * |     StudentProfile.status = ACTIVE. Guards must check the profile,
  * |     never the role enum.
- * | 13. StudentProfile is created ONLY by staff (manual, CSV import, or
- * |     approved Applicant). Never self-service, never as a purchase
- * |     side effect.
+ * | 13. StudentProfile is created by staff (manual/CSV) or by the application
+ * |     workflow. Email verification is a separate account-security step.
+ * |     Never as a course-purchase side effect.
  * | 14. Community features (chat, live sessions, announcements) are
  * |     scoped to a Cohort. Authorization is ONE policy function:
  * |       admin/superadmin  -> any cohort
@@ -152,6 +152,13 @@ model Applicant {
   isNewStudent Boolean @default(true)
   level        String?
 
+  /**
+   * Academic programme selected on the application. Nullable only for
+   * legacy applications created before programme selection was required.
+   */
+  programId String?
+  program   Program? @relation(fields: [programId], references: [id], onDelete: SetNull)
+
   papers ApplicantPaper[]
 
   careerChallenges String?
@@ -165,8 +172,10 @@ model Applicant {
   status ApplicantStatus @default(PENDING)
 
   /**
-   * Set when staff convert an APPROVED applicant into a registered
-   * student. One applicant -> at most one StudentProfile.
+   * Linked when the application workflow creates a StudentProfile
+   * or staff register an applicant. Email verification is separate. One applicant -> at most one
+   * StudentProfile. Application submission does not itself approve the
+   * Applicant record.
    */
   studentProfile StudentProfile?
 
@@ -187,9 +196,9 @@ model Applicant {
   cohortOffer   CohortOffer? @relation(fields: [cohortOfferId], references: [id], onDelete: SetNull)
 
   /**
-   * Submitting the form auto-approves it and creates the StudentProfile
-   * (student STATUS only; access still has to be paid for). Admins can
-   * still decide manually.
+   * Applications remain PENDING after submission. Approval is an explicit
+   * staff decision; creating/linking a StudentProfile does not approve the
+   * Applicant or grant course/cohort access.
    */
   approvedAt   DateTime?
   autoApproved Boolean   @default(false)
@@ -199,6 +208,7 @@ model Applicant {
   @@index([createdAt])
   @@index([userId])
   @@index([cohortOfferId])
+  @@index([programId])
 }
 
 model ApplicantPaper {
@@ -1460,7 +1470,8 @@ model Program {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  courses ProgramCourse[]
+  courses    ProgramCourse[]
+  applicants Applicant[]
 
   /**
    * FUTURE:

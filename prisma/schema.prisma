@@ -149,6 +149,10 @@ model Applicant {
   lectureCenter  String?
   previousCenter String?
 
+  learningMode LearningMode @default(ONLINE)
+  programId    String?
+  program      Program? @relation(fields: [programId], references: [id], onDelete: SetNull)
+
   isNewStudent Boolean @default(true)
   level        String?
 
@@ -199,6 +203,8 @@ model Applicant {
   @@index([createdAt])
   @@index([userId])
   @@index([cohortOfferId])
+  @@index([programId])
+  @@index([learningMode])
 }
 
 model ApplicantPaper {
@@ -647,6 +653,12 @@ model StudentImportBatch {
 // COHORT DOMAIN  (PHASE 1)
 // ============================================================
 
+enum LearningMode {
+  ONLINE
+  PHYSICAL
+  HYBRID
+}
+
 enum CohortStatus {
   DRAFT
   UPCOMING
@@ -727,6 +739,9 @@ model Cohort {
    * their own behaviour (address, staff, capacity).
    */
   centre String?
+
+  /** Delivery format for this structured learning group. */
+  learningMode LearningMode @default(PHYSICAL)
 
   status CohortStatus @default(UPCOMING)
 
@@ -1461,6 +1476,7 @@ model Program {
   updatedAt DateTime  @updatedAt
 
   courses ProgramCourse[]
+  applicants Applicant[]
 
   /**
    * FUTURE:

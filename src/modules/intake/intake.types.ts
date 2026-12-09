@@ -1,5 +1,5 @@
 // Domain types for intake module
-import { ApplicantStatus, StudentStatus } from "@prisma/client";
+import { ApplicantStatus, StudentStatus, LearningMode } from "@prisma/client";
 
 export interface CreateApplicantInput {
   fullName: string;
@@ -9,6 +9,8 @@ export interface CreateApplicantInput {
   lectureCenter?: string;
   previousCenter?: string;
   isNewStudent: boolean;
+  programId: string;
+  learningMode: LearningMode;
   level?: string;
   careerChallenges?: string;
   referredBy?: string;
@@ -70,6 +72,9 @@ export interface ApplicantResponse {
   status: ApplicantStatus;
   userId: string | null;
   cohortOfferId: string | null;
+  programId: string | null;
+  learningMode: LearningMode;
+  program: { id: string; title: string; slug: string } | null;
   createdAt: Date;
   updatedAt: Date;
   papers: Array<{ id: string; paperName: string }>;

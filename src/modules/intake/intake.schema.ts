@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApplicantStatus } from "@prisma/client";
+import { ApplicantStatus, LearningMode } from "@prisma/client";
 
 const emailSchema = z.email("Invalid email address").trim().toLowerCase();
 const phoneSchema = z
@@ -66,6 +66,8 @@ export const createApplicantSchema = z.object({
     .trim()
     .optional(),
   isNewStudent: z.boolean().default(true),
+  programId: z.string().uuid("Select a valid programme"),
+  learningMode: z.nativeEnum(LearningMode).default(LearningMode.ONLINE),
   level: z
     .string()
     .max(50, "Level must not exceed 50 characters")
@@ -82,13 +84,14 @@ export const createApplicantSchema = z.object({
     .trim()
     .optional(),
   documents: z.array(z.string().url("Invalid document URL")).optional(),
-  papers: z
-    .array(z.string().min(1, "Paper name is required").max(100).trim())
-    .min(1, "At least one paper is required"),
+  papers: z.array(z.string().uuid("Select a valid course"))
+    .min(1, "Select at least one course")
+    .max(50, "You can select at most 50 courses")
+    .refine((ids) => new Set(ids).size === ids.length, "Duplicate courses are not allowed"),
   employment: employmentSchema,
   sponsor: sponsorSchema,
-  // Password is accepted only on /register/verify (after email ownership).
-  // Ignored if sent on /register to avoid associating a password pre-verify.
+  // Anonymous applicants set their password before email verification; it is hashed
+  // and stored only in the short-lived pending registration payload.
   password: z.string().min(8).max(128).optional(),
   cohortOfferId: z.string().uuid().optional(),
 });
@@ -96,10 +99,6 @@ export const createApplicantSchema = z.object({
 export const verifyRegistrationSchema = z.object({
   pendingId: z.string().uuid("Invalid verification reference"),
   code: z.string().regex(/^\d{6}$/, "Code must be 6 digits"),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(128, "Password must not exceed 128 characters"),
 });
 
 export const resendRegistrationSchema = z.object({

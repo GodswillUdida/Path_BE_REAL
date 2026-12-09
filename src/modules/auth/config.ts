@@ -104,5 +104,5 @@ export function issueTokens(
     success: true,
     // accessToken: result.tokens.accessToken,
     user: result.user,
-  });;
+  });
 }

@@ -29,6 +29,9 @@ export const createCourseController = asyncHandler(
   async (req: Request, res: Response) => {
     const { id: instructorId } = requireActor(req);
     const programId = req.params.programId as string | undefined;
+    if (!programId) {
+      throw badRequest("Program ID is required when creating a course");
+    }
     const data = createCourseSchema.parse(req.body);
     const { thumbnailFile, videoFile } = pickCourseFiles(req);
 

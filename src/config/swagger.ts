@@ -51,11 +51,16 @@ const swaggerOptions: swaggerJsdoc.Options = {
         bearerAuth: {
           type: "http",
           scheme: "bearer",
-          bearerFormat: "JWT", // Assuming JWT for auth routes; adjust if using API keys/cookies
+          bearerFormat: "JWT",
+        },
+        cookieAuth: {
+          type: "apiKey",
+          in: "cookie",
+          name: process.env.ACCESS_COOKIE_NAME ?? "access_token",
         },
       },
     },
-    security: [{ bearerAuth: [] }], // Global security; override per route in JSDoc
+    security: [{ cookieAuth: [] }, { bearerAuth: [] }], // Cookie JWT is primary; bearer is supported as fallback.
   },
   apis: ["./src/modules/**/*.routes.ts"], // Adjust to your source structure; use wildcards for all routes
   // For performance: If many files, specify explicitly or use a glob pattern that avoids unnecessary scans

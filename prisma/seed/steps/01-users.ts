@@ -3,7 +3,7 @@ import { faker } from "@faker-js/faker";
 import type { Role } from "@prisma/client";
 import type { SeedCtx, SeedUser } from "../context";
 import { BULK_STUDENTS, SEED_PASSWORD, SEED_VALUE } from "../config";
-import { sid } from "../lib/helpers";
+import { daysAgo, sid } from "../lib/helpers";
 
 interface UserSpec {
   key: string;
@@ -148,7 +148,10 @@ export async function seedUsers(ctx: SeedCtx): Promise<void> {
     const id = sid(`user:${s.key}`);
     const row = await db.user.upsert({
       where: { email: s.email },
-      update: {},
+      update: {
+        name: s.name, role: s.role, emailVerified: s.verified,
+        phone: s.phone ?? null, profileImage: s.image ?? null, createdAt: daysAgo(150),
+      },
       create: {
         id,
         email: s.email,
@@ -157,6 +160,7 @@ export async function seedUsers(ctx: SeedCtx): Promise<void> {
         emailVerified: s.verified,
         phone: s.phone ?? null,
         profileImage: s.image ?? null,
+        createdAt: daysAgo(150),
       },
       select: { id: true, email: true, name: true },
     });
@@ -174,7 +178,7 @@ export async function seedUsers(ctx: SeedCtx): Promise<void> {
         where: {
           provider_providerId: { provider: "credentials", providerId: s.email },
         },
-        update: {},
+        update: { password: passwordHash },
         create: {
           id: sid(`account:${s.key}`),
           userId: row.id,
@@ -187,5 +191,5 @@ export async function seedUsers(ctx: SeedCtx): Promise<void> {
     created++;
   }
 
-  console.log(`  users: ${created} accounts (password "${SEED_PASSWORD}" where credentials)`);
+  console.log(`  users: ${created} seeded accounts processed (password "${SEED_PASSWORD}" where credentials)`);
 }

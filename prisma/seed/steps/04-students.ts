@@ -36,7 +36,7 @@ const COHORTS: CohortSpec[] = [
   {
     key: "weekend", name: "Weekend Finance Batch (Abuja)", slug: "weekend-finance-abuja", centre: "Abuja",
     status: "UPCOMING", startsAt: inDays(10), endsAt: inDays(100), capacity: 3,
-    courses: ["financial-analysis"], instructors: ["instructor2"],
+    courses: ["financial-analysis"], instructors: ["instructor", "instructor2"],
     offer: { name: "Full seat: weekend batch", price: 85_000, opensAt: daysAgo(5), closesAt: inDays(9), active: true },
   },
   {
@@ -56,7 +56,11 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
   for (const c of COHORTS) {
     const row = await db.cohort.upsert({
       where: { slug: c.slug },
-      update: {},
+      update: {
+        name: c.name, centre: c.centre, status: c.status,
+        description: `${c.name}: live classes with recordings, class chat and announcements.`,
+        startsAt: c.startsAt, endsAt: c.endsAt, capacity: c.capacity,
+      },
       create: {
         id: sid(`cohort:${c.key}`), name: c.name, slug: c.slug, centre: c.centre, status: c.status,
         description: `${c.name}: live classes with recordings, class chat and announcements.`,
@@ -77,7 +81,10 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
     const offerId = sid(`offer:${c.key}`);
     await db.cohortOffer.upsert({
       where: { id: offerId },
-      update: {},
+      update: {
+        name: c.offer.name, price: c.offer.price, currency: "NGN", includesCourseAccess: true,
+        bonusDays: BONUS_DAYS, opensAt: c.offer.opensAt, closesAt: c.offer.closesAt, isActive: c.offer.active,
+      },
       create: {
         id: offerId, cohortId: row.id, name: c.offer.name, price: c.offer.price, currency: "NGN",
         includesCourseAccess: true, bonusDays: BONUS_DAYS, opensAt: c.offer.opensAt, closesAt: c.offer.closesAt,
@@ -94,15 +101,24 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
   const batchId = sid("import:legacy-students");
   await db.studentImportBatch.upsert({
     where: { id: batchId },
-    update: {},
+    update: {
+      uploadedById: admin.id, fileUrl: "https://seed.example/imports/legacy-students.csv",
+      status: "COMPLETED_WITH_ERRORS", totalRows: BULK_STUDENTS + 3,
+      successRows: BULK_STUDENTS + 1, failedRows: 2,
+      errors: [
+        { row: 6, email: "not-an-email", code: "INVALID_EMAIL", message: "Email address is not valid" },
+        { row: 13, email: "student03@seed.example", code: "DUPLICATE_ROW", message: "Email appears twice in the file" },
+      ], options: { cohortKey: "evening" }, startedAt: daysAgo(110),
+      completedAt: addMinutes(daysAgo(110), 2), createdAt: daysAgo(110),
+    },
     create: {
       id: batchId, uploadedById: admin.id, fileUrl: "https://seed.example/imports/legacy-students.csv",
-      status: "COMPLETED_WITH_ERRORS", totalRows: BULK_STUDENTS + 5, successRows: BULK_STUDENTS + 3, failedRows: 2,
+      status: "COMPLETED_WITH_ERRORS", totalRows: BULK_STUDENTS + 3, successRows: BULK_STUDENTS + 1, failedRows: 2,
       errors: [
         { row: 6, email: "not-an-email", code: "INVALID_EMAIL", message: "Email address is not valid" },
         { row: 13, email: "student03@seed.example", code: "DUPLICATE_ROW", message: "Email appears twice in the file" },
       ],
-      options: { cohortKey: "evening" }, startedAt: daysAgo(30), completedAt: addMinutes(daysAgo(30), 2), createdAt: daysAgo(30),
+      options: { cohortKey: "evening" }, startedAt: daysAgo(110), completedAt: addMinutes(daysAgo(110), 2), createdAt: daysAgo(110),
     },
   });
 
@@ -135,12 +151,18 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
   const adaApplicantId = sid("applicant:ada");
   await db.applicant.upsert({
     where: { id: adaApplicantId },
-    update: {},
+    update: {
+      fullName: ctx.users.ada.name ?? "Ada Lovelace", email: ctx.users.ada.email,
+      phone: "+2348020000001", address: "12 Allen Avenue, Ikeja, Lagos", lectureCenter: "Lagos",
+      isNewStudent: true, level: "Diploma", status: "PENDING", userId: ctx.users.ada.id,
+      programId: ctx.programs.diploma.id, cohortOfferId: ctx.offers.evening.id,
+      approvedAt: null, autoApproved: false, createdAt: daysAgo(21),
+    },
     create: {
       id: adaApplicantId, fullName: ctx.users.ada.name ?? "Ada Lovelace", email: ctx.users.ada.email, phone: "+2348020000001",
       address: "12 Allen Avenue, Ikeja, Lagos", lectureCenter: "Lagos", isNewStudent: true, level: "Diploma",
-      status: "APPROVED", userId: ctx.users.ada.id, cohortOfferId: ctx.offers.evening.id,
-      approvedAt: daysAgo(21), autoApproved: true, createdAt: daysAgo(21),
+      status: "PENDING", userId: ctx.users.ada.id, programId: ctx.programs.diploma.id,
+      cohortOfferId: ctx.offers.evening.id, approvedAt: null, autoApproved: false, createdAt: daysAgo(21),
     },
   });
   await db.applicantPaper.createMany({
@@ -166,15 +188,29 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
       key, code: `PF-2026-${String(100 + i + 1).padStart(4, "0")}`, status: "ACTIVE", source: "CSV_IMPORT", batch: true, byAdmin: true,
     })),
   ];
-  await db.studentProfile.createMany({
-    data: profiles.map((p) => ({
-      id: sid(`student:${p.key}`), userId: ctx.users[p.key].id, studentCode: p.code, status: p.status,
-      statusReason: p.reason ?? null, statusChangedAt: p.reason ? daysAgo(3) : null,
-      registrationSource: p.source, registeredById: p.byAdmin ? admin.id : null, registeredAt: daysAgo(30),
-      applicantId: p.applicantId ?? null, importBatchId: p.batch ? batchId : null,
-    })),
-    skipDuplicates: true,
-  });
+  for (const p of profiles) {
+    const registeredAt = p.key === "ada"
+      ? daysAgo(21)
+      : p.key === "bola" || p.source === "CSV_IMPORT"
+        ? daysAgo(110)
+        : daysAgo(30);
+    await db.studentProfile.upsert({
+      where: { userId: ctx.users[p.key].id },
+      update: {
+        studentCode: p.code, status: p.status, statusReason: p.reason ?? null,
+        statusChangedAt: p.reason ? daysAgo(3) : null, registrationSource: p.source,
+        registeredById: p.byAdmin ? admin.id : null, registeredAt,
+        applicantId: p.applicantId ?? null, importBatchId: p.batch ? batchId : null,
+      },
+      create: {
+        id: sid(`student:${p.key}`), userId: ctx.users[p.key].id, studentCode: p.code,
+        status: p.status, statusReason: p.reason ?? null,
+        statusChangedAt: p.reason ? daysAgo(3) : null, registrationSource: p.source,
+        registeredById: p.byAdmin ? admin.id : null, registeredAt,
+        applicantId: p.applicantId ?? null, importBatchId: p.batch ? batchId : null,
+      },
+    });
+  }
 
   // ── seat purchases: order + payment + membership + bundled content ─────
   let created = 0;
@@ -186,27 +222,62 @@ export async function seedStudents(ctx: SeedCtx): Promise<void> {
     const user = ctx.users[o.userKey];
     const cohort = ctx.cohorts[o.cohortKey];
     const offer = ctx.offers[o.cohortKey];
+    const paidAt = daysAgo(o.paidDaysAgo);
     if (await orderExists(db, o.key)) {
-      // Re-run: the rows exist, but later steps still need the member list.
+      // Backfill seat provenance when upgrading an older seed dataset.
+      const orderItemId = orderItemIdFor(o.key);
+      const orderItem = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { id: true } });
+      if (!orderItem) throw new Error(`[seed:${o.key}] order exists without its expected order item`);
+      const member = await db.cohortMember.upsert({
+        where: { cohortId_userId: { cohortId: cohort.id, userId: user.id } },
+        update: { status: o.memberStatus, source: "PURCHASE", orderItemId, expiresAt: cohort.endsAt, joinedAt: paidAt },
+        create: {
+          id: sid(`member:${o.cohortKey}:${o.userKey}`), cohortId: cohort.id, userId: user.id,
+          status: o.memberStatus, source: "PURCHASE", orderItemId, expiresAt: cohort.endsAt, joinedAt: paidAt,
+        },
+      });
+      await db.orderItem.update({
+        where: { id: orderItemId },
+        data: {
+          includesCourseAccess: true,
+          includedCourseIds: cohort.courseSlugs.map((slug) => ctx.courses[slug].id),
+          cohortEndsAt: cohort.endsAt,
+        },
+      });
+      await db.cohortSeatPurchase.upsert({
+        where: { orderItemId },
+        update: { cohortMemberId: member.id, purchasedAt: paidAt },
+        create: { id: sid(`seatPurchase:${o.key}`), orderItemId, cohortMemberId: member.id, purchasedAt: paidAt },
+      });
       if (o.memberStatus === "ACTIVE") cohort.memberIds.push(user.id);
       skipped++;
       return;
     }
-    const paidAt = daysAgo(o.paidDaysAgo);
 
     await db.$transaction(async (tx) => {
       await insertOrder(tx, {
         key: o.key, user, createdAt: paidAt, orderStatus: "PAID", expiresAt: addMinutes(paidAt, 30),
-        items: [{ cohortOfferId: offer.id, unitPrice: offer.price, bonusDays: offer.bonusDays }],
+        items: [{
+          cohortOfferId: offer.id, unitPrice: offer.price, bonusDays: offer.bonusDays,
+          includesCourseAccess: true,
+          includedCourseIds: cohort.courseSlugs.map((slug) => ctx.courses[slug].id),
+          cohortEndsAt: cohort.endsAt,
+        }],
         payment: { status: "PAID", events: [{ type: "charge.success", processed: true }] },
       });
 
       // Live access ends with the batch.
       const memberId = sid(`member:${o.cohortKey}:${o.userKey}`);
-      await tx.cohortMember.create({
+      const member = await tx.cohortMember.create({
         data: {
           id: memberId, cohortId: cohort.id, userId: user.id, status: o.memberStatus, source: "PURCHASE",
           orderItemId: orderItemIdFor(o.key), expiresAt: cohort.endsAt, joinedAt: paidAt,
+        },
+      });
+      await tx.cohortSeatPurchase.create({
+        data: {
+          id: sid(`seatPurchase:${o.key}`), cohortMemberId: member.id,
+          orderItemId: orderItemIdFor(o.key), purchasedAt: paidAt,
         },
       });
 

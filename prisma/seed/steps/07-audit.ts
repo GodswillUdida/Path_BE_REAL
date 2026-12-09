@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type { SeedCtx } from "../context";
+import { BULK_STUDENTS } from "../config";
 import { daysAgo, inDays, sid } from "../lib/helpers";
 
 /**
@@ -18,10 +19,14 @@ export async function seedAudit(ctx: SeedCtx): Promise<void> {
   await ctx.db.adminAuditLog.createMany({
     data: [
       entry("student-chidi", "STUDENT_REGISTERED", "StudentProfile", sid("student:chidi"), { source: "MANUAL", userId: ctx.users.chidi.id }, 30),
-      entry("import-batch", "STUDENT_IMPORT_COMPLETED", "StudentImportBatch", sid("import:legacy-students"), { total: 17, success: 15, failed: 2 }, 30),
+      entry("import-batch", "STUDENT_IMPORT_COMPLETED", "StudentImportBatch", sid("import:legacy-students"), { total: BULK_STUDENTS + 3, success: BULK_STUDENTS + 1, failed: 2 }, 110),
       entry("grant-chidi-audit", "ENROLLMENT_GRANTED", "Enrollment", sid("enrollment:grant-chidi-audit"), {
         userId: ctx.users.chidi.id, courseId: ctx.courses["audit-fundamentals"].id, reason: "Scholarship award",
         request: { mode: "days", days: 90 }, before: null, after: { status: "ACTIVE", expiresAt: inDays(90).toISOString() },
+      }, 9),
+      entry("grant-s05", "ENROLLMENT_GRANTED", "Enrollment", sid("enrollment:grant-student05-accounting-basics"), {
+        userId: ctx.users.student05.id, courseId: ctx.courses["accounting-basics"].id, reason: "Offline payment received at the Lagos centre",
+        before: null, after: { status: "ACTIVE" },
       }, 9),
       entry("grant-s04", "ENROLLMENT_GRANTED", "Enrollment", sid("enrollment:grant-student04-accounting-basics"), {
         userId: ctx.users.student04.id, courseId: ctx.courses["accounting-basics"].id, reason: "Offline payment received at the Lagos centre",
@@ -38,5 +43,5 @@ export async function seedAudit(ctx: SeedCtx): Promise<void> {
     skipDuplicates: true,
   });
 
-  console.log("  audit: 9 entries");
+  console.log("  audit: 10 entries");
 }

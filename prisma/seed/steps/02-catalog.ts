@@ -167,7 +167,11 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
   for (const p of PROGRAMS) {
     const row = await db.program.upsert({
       where: { slug: p.slug },
-      update: {},
+      update: {
+        title: p.title,
+        description: `${p.title} — practical pathways for accounting and finance professionals.`,
+        status: "PUBLISHED", image: `https://picsum.photos/seed/${p.slug}/800/600`,
+      },
       create: {
         id: sid(`program:${p.key}`),
         title: p.title,
@@ -183,7 +187,6 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
 
   // ── courses + pricing + curriculum ─────────────────────────────────────
   for (const [idx, c] of COURSES.entries()) {
-    const courseId = sid(`course:${c.slug}`);
     const content = COURSE_CONTENT[c.slug] ?? {
       modules: Array.from({ length: 4 }, (_, mi) => ({
         title: `Module ${mi + 1}`,
@@ -194,9 +197,13 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
       })),
     };
 
-    await db.course.upsert({
+    const seededCourse = await db.course.upsert({
       where: { slug: c.slug },
-      update: {},
+      update: {
+        title: c.title, code: c.code, level: c.level, tags: c.tags,
+        status: "PUBLISHED", issuesCertificate: c.certificate,
+        instructorId: ctx.users[c.instructor].id,
+      },
       create: {
         id: courseId,
         title: c.title,
@@ -211,7 +218,9 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
         issuesCertificate: c.certificate,
         instructorId: ctx.users[c.instructor].id,
       },
+      select: { id: true },
     });
+    const courseId = seededCourse.id;
 
     // pricing
     const pricingRows: Prisma.CoursePricingCreateManyInput[] = [];
@@ -243,7 +252,17 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
         isActive: true,
       });
     }
-    await db.coursePricing.createMany({ data: pricingRows, skipDuplicates: true });
+    for (const pricing of pricingRows) {
+      await db.coursePricing.upsert({
+        where: { id: pricing.id },
+        update: {
+          name: pricing.name, price: pricing.price, isFree: pricing.isFree,
+          currency: pricing.currency, accessDurationDays: pricing.accessDurationDays,
+          bonusDays: pricing.bonusDays, sortOrder: pricing.sortOrder, isActive: pricing.isActive,
+        },
+        create: pricing,
+      });
+    }
 
     // modules / topics / media
     let courseDuration = 0;
@@ -269,7 +288,7 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
 
       await db.module.upsert({
         where: { courseId_slug: { courseId, slug: `module-${mi + 1}` } },
-        update: {},
+        update: { title: mod.title, description: mod.title, position: mi + 1, totalDurationSeconds: moduleDuration },
         create: {
           id: moduleId,
           courseId,
@@ -297,7 +316,7 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
             courseId,
           },
         },
-        update: {},
+        update: { position: idx + 1 },
         create: {
           id: sid(`pc:${c.program}:${c.slug}`),
           programId: ctx.programs[c.program].id,

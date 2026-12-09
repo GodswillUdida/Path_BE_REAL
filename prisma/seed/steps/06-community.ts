@@ -1,6 +1,5 @@
 import type { Prisma } from "@prisma/client";
 import type { SeedCtx } from "../context";
-import { BULK_STUDENTS } from "../config";
 // import { CHAT_LINES } from "../data/content";
 import { addMinutes, daysAgo, inDays, sid } from "../lib/helpers";
 import { CHAT_LINES } from "../data/content";
@@ -26,7 +25,7 @@ const ANNOUNCEMENTS: AnnouncementSpec[] = [
   { key: "course-notes", title: "New worked examples for Accounting Basics", body: "Chapter 4 worked examples are now attached to the topic resources.", audience: "TARGETED", status: "PUBLISHED", publishedDaysAgo: 6, courseSlug: "accounting-basics", recipients: "evening" },
   { key: "scheduled", title: "Mock exam next week", body: "A timed mock exam will run next Saturday. Details to follow.", audience: "TARGETED", status: "SCHEDULED", scheduledInDays: 1, cohortKey: "evening" },
   { key: "draft", title: "Weekend batch: what to bring", body: "DRAFT: calculator, workbook, notebook.", audience: "TARGETED", status: "DRAFT", cohortKey: "weekend" },
-  { key: "failed", title: "Fee reminder", body: "A reminder about the outstanding second instalment.", audience: "TARGETED", status: "FAILED", publishedDaysAgo: 1, cohortKey: "evening", lastError: "Email provider rate limit (429): fan-out stopped after 4 of 9 recipients" },
+  { key: "failed", title: "Fee reminder", body: "A reminder about the outstanding second instalment.", audience: "TARGETED", status: "FAILED", publishedDaysAgo: 1, cohortKey: "evening", recipients: "evening", lastError: "Email provider rate limit (429): fan-out stopped after 4 of 8 active recipients" },
 ];
 
 export async function seedCommunity(ctx: SeedCtx): Promise<void> {
@@ -34,10 +33,28 @@ export async function seedCommunity(ctx: SeedCtx): Promise<void> {
   const adminId = ctx.users.admin.id;
 
   // ── announcements + targets ────────────────────────────────────────────
-  const activeStudentIds = [
-    "ada", "chidi", "ngozi",
-    ...Array.from({ length: BULK_STUDENTS }, (_, i) => `student${String(i + 1).padStart(2, "0")}`),
-  ].map((k) => ctx.users[k].id); // tunde (suspended) and bola (alumni) are excluded on purpose
+  const seedUserIds = Object.values(ctx.users).map((user) => user.id);
+  const activeStudentIds = (await db.studentProfile.findMany({
+    where: { status: "ACTIVE", userId: { in: seedUserIds } },
+    select: { userId: true },
+  })).map((profile) => profile.userId);
+  const eveningActiveStudentIds = (await db.studentProfile.findMany({
+    where: { status: "ACTIVE", userId: { in: ctx.cohorts.evening.memberIds } },
+    select: { userId: true },
+  })).map((profile) => profile.userId);
+  const inactiveSeedStudentIds = (await db.studentProfile.findMany({
+    where: { status: { not: "ACTIVE" }, userId: { in: seedUserIds } },
+    select: { userId: true },
+  })).map((profile) => profile.userId);
+  if (inactiveSeedStudentIds.length) {
+    await db.notification.deleteMany({
+      where: {
+        type: "ANNOUNCEMENT",
+        userId: { in: inactiveSeedStudentIds },
+        refId: { in: ANNOUNCEMENTS.map((announcement) => sid(`announcement:${announcement.key}`)) },
+      },
+    });
+  }
 
   await db.announcement.createMany({
     data: ANNOUNCEMENTS.map((a) => ({
@@ -45,7 +62,9 @@ export async function seedCommunity(ctx: SeedCtx): Promise<void> {
       sendEmail: true, isPinned: a.pinned ?? false,
       scheduledFor: a.scheduledInDays !== undefined ? inDays(a.scheduledInDays) : null,
       publishedAt: a.publishedDaysAgo !== undefined ? daysAgo(a.publishedDaysAgo) : null,
-      recipientCount: a.status === "PUBLISHED" ? (a.recipients === "all-active" ? activeStudentIds.length : ctx.cohorts.evening.memberIds.length) : a.status === "FAILED" ? 9 : null,
+      recipientCount: a.status === "PUBLISHED" || a.status === "FAILED"
+        ? (a.recipients === "all-active" ? activeStudentIds.length : eveningActiveStudentIds.length)
+        : null,
       lastError: a.lastError ?? null, createdById: adminId, createdAt: daysAgo((a.publishedDaysAgo ?? 0) + 1),
     })),
     skipDuplicates: true,
@@ -68,7 +87,7 @@ export async function seedCommunity(ctx: SeedCtx): Promise<void> {
   for (const a of ANNOUNCEMENTS.filter((x) => x.status === "PUBLISHED")) {
     const annId = sid(`announcement:${a.key}`);
     const at = daysAgo(a.publishedDaysAgo ?? 0);
-    const recipients = a.recipients === "all-active" ? activeStudentIds : ctx.cohorts.evening.memberIds;
+    const recipients = a.recipients === "all-active" ? activeStudentIds : eveningActiveStudentIds;
 
     for (const [i, userId] of recipients.entries()) {
       const notificationId = sid(`notif:${a.key}:${userId}`);

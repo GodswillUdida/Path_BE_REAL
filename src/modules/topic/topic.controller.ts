@@ -74,8 +74,8 @@ export const createTopicController = asyncHandler(
       moduleId,
       body,
       video,
-      resourceFiles,
       requireActor(req),
+      resourceFiles,
       idempotencyKey,
     );
 
@@ -110,7 +110,7 @@ export const updateTopicController = asyncHandler(
 
     const { resourceFiles } = extractFiles(req);
 
-    await svc.updateTopic(id, body, resourceFiles, requireActor(req));
+    await svc.updateTopic(id, body, requireActor(req), resourceFiles);
 
     res.json({ success: true, message: "Topic updated" });
   },

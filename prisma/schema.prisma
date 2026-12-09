@@ -75,9 +75,8 @@ datasource db {
  * |     It does NOT mean registered student. Registered student =
  * |     StudentProfile.status = ACTIVE. Guards must check the profile,
  * |     never the role enum.
- * | 13. StudentProfile is created ONLY by staff (manual, CSV import, or
- * |     approved Applicant). Never self-service, never as a purchase
- * |     side effect.
+ * | 13. StudentProfile is created by staff (manual/CSV) or by the verified
+ * |     application workflow. Never as a course-purchase side effect.
  * | 14. Community features (chat, live sessions, announcements) are
  * |     scoped to a Cohort. Authorization is ONE policy function:
  * |       admin/superadmin  -> any cohort
@@ -172,8 +171,10 @@ model Applicant {
   status ApplicantStatus @default(PENDING)
 
   /**
-   * Set when staff convert an APPROVED applicant into a registered
-   * student. One applicant -> at most one StudentProfile.
+   * Linked when the verified application workflow creates a StudentProfile
+   * or staff register an approved applicant. One applicant -> at most one
+   * StudentProfile. Application submission does not itself approve the
+   * Applicant record.
    */
   studentProfile StudentProfile?
 

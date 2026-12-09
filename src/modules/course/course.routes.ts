@@ -14,11 +14,12 @@
 
 import { Router } from "express";
 import { authGuard } from "../../middleware/authGuard";
+import { optionalAuth } from "../../middleware/optionalAuth";
 import { roleGuard } from "../../middleware/roleGuard";
 import { uploadCourseMedia } from "../../config/multer";
 import * as ctrl from "./course.controller";
 
-const router = Router();
+const router = Router({ mergeParams: true });
 
 const staff = roleGuard("admin", "superadmin", "instructor");
 
@@ -36,17 +37,18 @@ const staff = roleGuard("admin", "superadmin", "instructor");
 
 // ─── PUBLIC — READ ───────────────────────────────────────────────────────────
 
-router.get("/", ctrl.listCoursesController);
+router.get("/", optionalAuth, ctrl.listCoursesController);
 
 // Full path examples (when mounted at /courses):
 //   GET /courses/slug/:programSlug/:courseSlug
 //   GET /courses/slug/:courseSlug
 router.get(
   "/slug/:programSlug/:courseSlug",
+  optionalAuth,
   ctrl.getCourseBySlugAndProgramController,
 );
 
-router.get("/slug/:courseSlug", ctrl.getCourseBySlugController);
+router.get("/slug/:courseSlug", optionalAuth, ctrl.getCourseBySlugController);
 
 router.get(
   "/:id/analytics",
@@ -60,7 +62,7 @@ router.post("/:id/publish", authGuard, staff, ctrl.publishCourseController);
 router.post("/:id/unpublish", authGuard, staff, ctrl.unpublishCourseController);
 router.post("/:id/archive", authGuard, staff, ctrl.archiveCourseController);
 
-router.get("/:id", ctrl.getCourseController);
+router.get("/:id", optionalAuth, ctrl.getCourseController);
 
 // ─── PROTECTED — WRITE ───────────────────────────────────────────────────────
 //
@@ -70,7 +72,16 @@ router.get("/:id", ctrl.getCourseController);
 // ])
 // → req.files.thumbnail[0], req.files.videoPreview[0]
 
-/** Create a course linked to a program: POST /courses/:programId */
+/** Create a course linked through the parent Program route. */
+router.post(
+  "/",
+  authGuard,
+  staff,
+  uploadCourseMedia,
+  ctrl.createCourseController,
+);
+
+/** Backward-compatible create path: POST /courses/:programId */
 router.post(
   "/:programId",
   authGuard,

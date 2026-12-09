@@ -10,8 +10,6 @@ import {
 } from "./intake.service";
 import {
   createApplicantSchema,
-  verifyRegistrationSchema,
-  resendRegistrationSchema,
   updateApplicantSchema,
   updateApplicantStatusSchema,
   listApplicantsQuerySchema,
@@ -21,10 +19,6 @@ import { PrismaClient } from "@prisma/client";
 import type { AuthRequest } from "@/middleware/authGuard";
 import { createSessionAndTokens } from "@/modules/auth/auth.service";
 import { extractMeta, issueTokens } from "@/modules/auth/config";
-import {
-  resendPendingRegistration,
-  verifyPendingRegistration,
-} from "./pending-registration.service";
 
 const isValidUUID = (id: string): boolean => {
   const uuidRegex =
@@ -46,46 +40,26 @@ export const createIntakeControllers = (
         ipAddress: req.ip,
       });
 
-      if (outcome.kind === "registered") {
-        res.status(201).json({
-          success: true,
+      if (outcome.sessionUser) {
+        const auth = await createSessionAndTokens(
+          outcome.sessionUser,
+          extractMeta(req),
+          "credentials",
+        );
+        issueTokens(res, auth, 201, {
           message: "Applicant registered successfully",
           data: outcome.applicant,
         });
         return;
       }
 
-      // Anonymous: nothing exists yet except the pending challenge.
-      res.status(202).json({
+      res.status(201).json({
         success: true,
-        message: "Check your email for a verification code to finish your application.",
-        data: {
-          verificationRequired: true,
-          pendingId: outcome.pending.pendingId,
-          codeExpiresAt: outcome.pending.codeExpiresAt,
-          resendAvailableAt: outcome.pending.resendAvailableAt,
-        },
+        message: "Applicant registered successfully",
+        data: outcome.applicant,
       });
     },
   ),
-
-  verifyRegistrationController: asyncHandler(async (req: Request, res: Response) => {
-    const input = verifyRegistrationSchema.parse(req.body);
-    const { user } = await verifyPendingRegistration(prisma, input);
-    const result = await createSessionAndTokens(user, extractMeta(req), "credentials");
-    issueTokens(res, result, 201);
-  }),
-
-  resendRegistrationController: asyncHandler(async (req: Request, res: Response) => {
-    const { pendingId } = resendRegistrationSchema.parse(req.body);
-    const sent = await resendPendingRegistration(prisma, pendingId);
-    // Same body whether or not the id exists (no oracle on pending ids).
-    res.status(200).json({
-      success: true,
-      message: "If the verification is still open, a new code has been sent.",
-      data: sent ? { resendAvailableAt: sent.resendAvailableAt, codeExpiresAt: sent.codeExpiresAt } : null,
-    });
-  }),
 
   listApplicantsController: asyncHandler(async (req: Request, res: Response) => {
     const validated = listApplicantsQuerySchema.parse(req.query);

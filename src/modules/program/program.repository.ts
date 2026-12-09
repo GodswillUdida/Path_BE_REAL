@@ -104,11 +104,13 @@ export type ProgramDetail =
 
 export async function findProgramById(
   id: string,
+  includeUnpublished = true,
 ): Promise<ProgramDetail | null> {
   return prisma.program.findFirst({
     where: {
       id,
       deletedAt: null,
+      ...(!includeUnpublished ? { status: "PUBLISHED" } : {}),
     },
     select: PROGRAM_DETAIL_SELECT,
   });
@@ -116,11 +118,13 @@ export async function findProgramById(
 
 export async function findProgramBySlug(
   slug: string,
+  includeUnpublished = true,
 ): Promise<ProgramDetail | null> {
   return prisma.program.findFirst({
     where: {
       slug,
       deletedAt: null,
+      ...(!includeUnpublished ? { status: "PUBLISHED" } : {}),
     },
     select: PROGRAM_DETAIL_SELECT,
   });

@@ -1,9 +1,10 @@
-import { PrismaClient, ApplicantStatus } from "@prisma/client";
+import { Prisma, PrismaClient, ApplicantStatus } from "@prisma/client";
 import {
   insertApplicantWithProfile,
   deleteApplicant,
   existsByEmail,
   findApplicantByEmail,
+  findUserIdentityByEmail,
   findUserIdentityById,
   getApplicantById,
   getCountByStatus,
@@ -21,12 +22,13 @@ import { badRequest, conflict, forbidden, unauthorized } from "@/utils/errors";
 
 import { startPendingRegistration, type PendingStarted } from "./pending-registration.service";
 import { resolveApplicantPaperSelection } from "./intake.selection";
+import { hashPassword } from "@/utils/hash";
+import { sessionUserSelect } from "@/modules/auth/auth.select";
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 const formatApplicantResponse = (
   applicant: NonNullable<Awaited<ReturnType<typeof getApplicantById>>>,
-  extras?: { emailVerificationRequired?: boolean },
 ): ApplicantResponse => ({
   id: applicant.id,
   fullName: applicant.fullName,
@@ -60,18 +62,30 @@ const formatApplicantResponse = (
         userId: applicant.studentProfile.userId,
       }
     : null,
-  emailVerificationRequired: extras?.emailVerificationRequired,
 });
 
-export type RegisterOutcome =
-  | { kind: "registered"; applicant: ApplicantResponse }
-  | { kind: "pending"; pending: PendingStarted };
+export type RegisterOutcome = {
+  kind: "registered";
+  applicant: ApplicantResponse;
+  /** Present only when this request created a new account and session. */
+  sessionUser?: Awaited<ReturnType<typeof getSessionUserForApplication>>;
+};
+
+async function getSessionUserForApplication(tx: Prisma.TransactionClient, userId: string) {
+  return tx.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: sessionUserSelect,
+  });
+}
 
 /**
- * Signed-in applicant: identity is already proven, so the application is
- * finalized immediately. Anonymous applicant: only a PendingRegistration is
- * created; the User/Applicant/StudentProfile are created after the emailed
- * code is verified (see pending-registration.service.ts).
+ * Application submission creates the applicant and registered-student profile
+ * immediately. Email ownership verification is intentionally deferred.
+ *
+ * Anonymous applicants choose a password in the application form and receive
+ * a session after the account, applicant and profile are committed atomically.
+ * Existing accounts must sign in before applying; we never link accounts by
+ * an unverified email address.
  */
 export const registerApplicantService = async (
   prisma: PrismaClient,
@@ -82,16 +96,90 @@ export const registerApplicantService = async (
   input = { ...input, email };
 
   if (!ctx.sessionUserId) {
-    return { kind: "pending", pending: await startPendingRegistration(prisma, input, { ipAddress: ctx.ipAddress }) };
+    if (!input.password) {
+      throw badRequest("Password is required to create your account", {
+        code: "PASSWORD_REQUIRED",
+      });
+    }
+
+    const existingUser = await findUserIdentityByEmail(prisma, email);
+    if (existingUser) {
+      throw conflict("An account with this email already exists. Please log in before applying.", {
+        code: "LOGIN_REQUIRED",
+      });
+    }
+
+    const existingApplicant = await findApplicantByEmail(prisma, email);
+    if (existingApplicant) {
+      throw conflict("An application with this email already exists", {
+        code: "APPLICANT_ALREADY_EXISTS",
+      });
+    }
+
+    const passwordHash = await hashPassword(input.password);
+    const { password: _password, ...applicationInput } = input;
+
+    try {
+      const created = await prisma.$transaction(
+        async (tx) => {
+          const user = await tx.user.create({
+            data: {
+              name: applicationInput.fullName,
+              email,
+              // Email verification is deferred. Do not represent this address
+              // as verified; application-created accounts have a scoped login
+              // exception in the authentication service.
+              emailVerified: false,
+              accounts: {
+                create: {
+                  provider: "credentials",
+                  providerId: email,
+                  password: passwordHash,
+                },
+              },
+            },
+            select: { id: true },
+          });
+
+          const paperSelections = await resolveApplicantPaperSelection(
+            tx,
+            applicationInput.programId,
+            applicationInput.papers,
+          );
+          const applicant = await insertApplicantWithProfile(
+            tx,
+            { ...applicationInput, email },
+            user.id,
+            paperSelections,
+          );
+          const sessionUser = await getSessionUserForApplication(tx, user.id);
+
+          return { applicant, sessionUser };
+        },
+        { maxWait: 5_000, timeout: 15_000 },
+      );
+
+      return {
+        kind: "registered",
+        applicant: formatApplicantResponse(created.applicant),
+        sessionUser: created.sessionUser,
+      };
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        throw conflict("An account with this email already exists. Please log in before applying.", {
+          code: "LOGIN_REQUIRED",
+        });
+      }
+      throw err;
+    }
   }
 
   const sessionUser = await findUserIdentityById(prisma, ctx.sessionUserId);
   if (!sessionUser) throw unauthorized("Invalid session");
-  if (!sessionUser.emailVerified) {
-    throw forbidden("Verify your email before submitting an application");
-  }
   if (normalizeEmail(sessionUser.email) !== email) {
-    throw badRequest("Application email must match the signed-in account", { code: "EMAIL_MISMATCH" });
+    throw badRequest("Application email must match the signed-in account", {
+      code: "EMAIL_MISMATCH",
+    });
   }
 
   const existingApplicant = await findApplicantByEmail(prisma, email);
@@ -99,7 +187,9 @@ export const registerApplicantService = async (
     if (existingApplicant.userId === sessionUser.id && existingApplicant.studentProfile) {
       return { kind: "registered", applicant: formatApplicantResponse(existingApplicant) };
     }
-    throw conflict("An application with this email already exists", { code: "APPLICANT_ALREADY_EXISTS" });
+    throw conflict("An application with this email already exists", {
+      code: "APPLICANT_ALREADY_EXISTS",
+    });
   }
 
   const applicant = await prisma.$transaction(async (tx) => {
@@ -110,6 +200,7 @@ export const registerApplicantService = async (
     );
     return insertApplicantWithProfile(tx, input, sessionUser.id, paperSelections);
   });
+
   return { kind: "registered", applicant: formatApplicantResponse(applicant) };
 };
 

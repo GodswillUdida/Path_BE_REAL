@@ -45,7 +45,8 @@ export const listProgramsController = asyncHandler(
   async (req: Request, res: Response) => {
     const query = listProgramsQuerySchema.parse(req.query);
 
-    const result = await svc.listPrograms(query);
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
+    const result = await svc.listPrograms(query, includeUnpublished);
 
     return res.json({
       success: true,
@@ -61,7 +62,8 @@ export const listProgramsController = asyncHandler(
 
 export const getProgramController = asyncHandler(
   async (req: Request, res: Response) => {
-    const program = await svc.getProgram(requireParam(req.params.id as string, "id"));
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
+    const program = await svc.getProgram(requireParam(req.params.id as string, "id"), includeUnpublished);
 
     return res.json({
       success: true,
@@ -77,8 +79,10 @@ export const getProgramController = asyncHandler(
 
 export const getProgramBySlugController = asyncHandler(
   async (req: Request, res: Response) => {
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
     const program = await svc.getProgramBySlug(
       requireParam(req.params.slug as string, "slug"),
+      includeUnpublished,
     );
 
     return res.json({

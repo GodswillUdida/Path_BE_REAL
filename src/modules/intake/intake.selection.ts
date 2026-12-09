@@ -52,7 +52,6 @@ export async function resolveApplicantPaperSelection(
       programId,
       courseId: { in: uniqueCourseIds },
       course: {
-        status: "PUBLISHED",
         deletedAt: null,
       },
     },

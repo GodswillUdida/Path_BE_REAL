@@ -41,7 +41,11 @@ const formatApplicantResponse = (
   documents: applicant.documents || [],
   status: applicant.status,
   userId: applicant.userId,
+  programId: applicant.programId,
+  program: applicant.program,
   cohortOfferId: applicant.cohortOfferId,
+  approvedAt: applicant.approvedAt,
+  autoApproved: applicant.autoApproved,
   createdAt: applicant.createdAt,
   updatedAt: applicant.updatedAt,
   papers: applicant.papers || [],
@@ -130,6 +134,16 @@ export const updateApplicantService = async (
 ): Promise<ApplicantResponse> => {
   const existing = await getApplicantById(prisma, id);
   if (!existing) throw badRequest("Applicant not found");
+
+  if (
+    input.programId !== undefined &&
+    input.programId !== existing.programId &&
+    input.papers === undefined
+  ) {
+    throw badRequest("Select the courses for the new programme", {
+      code: "PAPERS_REQUIRED_FOR_PROGRAM_CHANGE",
+    });
+  }
 
   if (input.email && normalizeEmail(input.email) !== existing.email) {
     const duplicate = await existsByEmail(prisma, normalizeEmail(input.email));

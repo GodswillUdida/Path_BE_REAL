@@ -18,9 +18,8 @@ import {
   ListApplicantsQuery,
   ApplicantResponse,
 } from "./intake.types";
-import { badRequest, conflict, forbidden, unauthorized } from "@/utils/errors";
+import { badRequest, conflict, unauthorized } from "@/utils/errors";
 
-import { startPendingRegistration, type PendingStarted } from "./pending-registration.service";
 import { resolveApplicantPaperSelection } from "./intake.selection";
 import { hashPassword } from "@/utils/hash";
 import { sessionUserSelect } from "@/modules/auth/auth.select";

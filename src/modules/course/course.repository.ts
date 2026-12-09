@@ -74,6 +74,7 @@ export const COURSE_LIST_SELECT = {
   // to zero or more programs (previously exactly zero-or-one via direct
   // FK) — list consumers get the ordered set of program summaries.
   programs: {
+    where: { program: { deletedAt: null, status: "PUBLISHED" } },
     orderBy: { position: "asc" as const },
     select: {
       position: true,
@@ -112,6 +113,7 @@ export const COURSE_DETAIL_SELECT = {
     },
   },
   programs: {
+    where: { program: { deletedAt: null, status: "PUBLISHED" } },
     orderBy: { position: "asc" as const },
     select: {
       position: true,
@@ -207,7 +209,7 @@ export async function findCourseBySlugAndProgram(
       slug: courseSlug,
       deletedAt: null,
       ...(!includeUnpublished ? { status: "PUBLISHED" } : {}),
-      programs: { some: { program: { slug: programSlug } } },
+      programs: { some: { program: { slug: programSlug, deletedAt: null, status: "PUBLISHED" } } },
     },
     select: COURSE_DETAIL_SELECT,
   });

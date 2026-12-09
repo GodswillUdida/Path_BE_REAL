@@ -16,7 +16,7 @@ import type { ProgramDetail, ProgramSummary } from "./program.repository";
 // CONFIG
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const NS = `lms:program:${CACHE_VERSION}`;
 
 const TTL = {

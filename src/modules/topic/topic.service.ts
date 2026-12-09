@@ -283,8 +283,8 @@ export const createTopic = async (
   moduleId: string,
   data: CreateTopicInput,
   videoFile: Express.Multer.File,
-  resourceFiles: Express.Multer.File[] = [],
   actor: TopicActor,
+  resourceFiles: Express.Multer.File[] = [],
   idempotencyKey?: string,
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
@@ -373,8 +373,8 @@ export const createTopic = async (
 export const updateTopic = async (
   id: string,
   data: UpdateTopicInput,
-  newResourceFiles: Express.Multer.File[] = [],
   actor: TopicActor,
+  newResourceFiles: Express.Multer.File[] = [],
 ): Promise<void> => {
   return withMetrics("topic.update", async () => {
     try {

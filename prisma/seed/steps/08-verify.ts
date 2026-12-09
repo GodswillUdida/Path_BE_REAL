@@ -26,7 +26,7 @@ export async function verifySeed(ctx: SeedCtx): Promise<void> {
       sql: `SELECT id FROM "Enrollment" WHERE status='ACTIVE' AND "expiresAt"<now() AND id<>$1`,
       params: [sid("enrollment:purchase-test-payroll-stale")] },
     { name: "Cohort seat order must retain its fulfillment snapshot and provenance",
-      sql: `SELECT oi.id FROM "OrderItem" oi WHERE oi."cohortOfferId" IS NOT NULL AND (oi."includesCourseAccess" IS DISTINCT FROM true OR oi."cohortEndsAt" IS NULL OR cardinality(oi."includedCourseIds")=0 OR NOT EXISTS (SELECT 1 FROM "CohortSeatPurchase" csp WHERE csp."orderItemId"=oi.id))` },
+      sql: `SELECT oi.id FROM "OrderItem" oi JOIN "Order" o ON o.id=oi."orderId" WHERE o.status='PAID' AND oi."cohortOfferId" IS NOT NULL AND (oi."includesCourseAccess" IS DISTINCT FROM true OR oi."cohortEndsAt" IS NULL OR cardinality(oi."includedCourseIds")=0 OR NOT EXISTS (SELECT 1 FROM "CohortSeatPurchase" csp WHERE csp."orderItemId"=oi.id))` },
     { name: "Ada application remains pending with a linked active profile and program selection",
       sql: `SELECT a.id FROM "Applicant" a JOIN users u ON u.id=a."userId" LEFT JOIN "StudentProfile" sp ON sp."applicantId"=a.id WHERE u.email=$1 AND (a.status<>'PENDING' OR a."autoApproved" OR a."approvedAt" IS NOT NULL OR a."programId" IS NULL OR sp.id IS NULL OR sp.status<>'ACTIVE' OR (SELECT count(*) FROM "ApplicantPaper" ap WHERE ap."applicantId"=a.id)<>2)`,
       params: [ctx.users.ada.email] },

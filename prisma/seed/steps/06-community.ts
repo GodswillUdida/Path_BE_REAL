@@ -36,11 +36,11 @@ export async function seedCommunity(ctx: SeedCtx): Promise<void> {
   const seedUserIds = Object.values(ctx.users).map((user) => user.id);
   const activeStudentIds = (await db.studentProfile.findMany({
     where: { status: "ACTIVE", userId: { in: seedUserIds } },
-    select: { userId: true },
+    select: { userId: true }, orderBy: { userId: "asc" },
   })).map((profile) => profile.userId);
   const eveningActiveStudentIds = (await db.studentProfile.findMany({
     where: { status: "ACTIVE", userId: { in: ctx.cohorts.evening.memberIds } },
-    select: { userId: true },
+    select: { userId: true }, orderBy: { userId: "asc" },
   })).map((profile) => profile.userId);
   const inactiveSeedStudentIds = (await db.studentProfile.findMany({
     where: { status: { not: "ACTIVE" }, userId: { in: seedUserIds } },
@@ -69,6 +69,24 @@ export async function seedCommunity(ctx: SeedCtx): Promise<void> {
     })),
     skipDuplicates: true,
   });
+  // Reconcile mutable announcement fixture fields on reruns without touching
+  // notification read states or delivery history.
+  for (const a of ANNOUNCEMENTS) {
+    const recipientCount = a.status === "PUBLISHED" || a.status === "FAILED"
+      ? (a.recipients === "all-active" ? activeStudentIds.length : eveningActiveStudentIds.length)
+      : null;
+    await db.announcement.update({
+      where: { id: sid("announcement:" + a.key) },
+      data: {
+        title: a.title, body: a.body, audience: a.audience, status: a.status,
+        sendEmail: true, isPinned: a.pinned ?? false,
+        scheduledFor: a.scheduledInDays !== undefined ? inDays(a.scheduledInDays) : null,
+        publishedAt: a.publishedDaysAgo !== undefined ? daysAgo(a.publishedDaysAgo) : null,
+        recipientCount, lastError: a.lastError ?? null, createdById: adminId,
+        createdAt: daysAgo((a.publishedDaysAgo ?? 0) + 1),
+      },
+    });
+  }
 
   await db.announcementTarget.createMany({
     data: ANNOUNCEMENTS.filter((a) => a.cohortKey || a.courseSlug).map((a) => ({

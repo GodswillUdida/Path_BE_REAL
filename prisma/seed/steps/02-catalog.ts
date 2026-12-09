@@ -201,11 +201,13 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
       where: { slug: c.slug },
       update: {
         title: c.title, code: c.code, level: c.level, tags: c.tags,
+        description: `${c.title}. ${faker.lorem.paragraph()}`,
+        thumbnail: `https://picsum.photos/seed/${c.slug}/800/450`, videoPreview: null,
         status: "PUBLISHED", issuesCertificate: c.certificate,
         instructorId: ctx.users[c.instructor].id,
       },
       create: {
-        id: courseId,
+        id: sid(`course:${c.slug}`),
         title: c.title,
         slug: c.slug,
         code: c.code,
@@ -260,7 +262,12 @@ export async function seedCatalog(ctx: SeedCtx): Promise<void> {
           currency: pricing.currency, accessDurationDays: pricing.accessDurationDays,
           bonusDays: pricing.bonusDays, sortOrder: pricing.sortOrder, isActive: pricing.isActive,
         },
-        create: pricing,
+        create: {
+          id: pricing.id, courseId: pricing.courseId, name: pricing.name,
+          price: pricing.price, isFree: pricing.isFree, currency: pricing.currency,
+          accessDurationDays: pricing.accessDurationDays, bonusDays: pricing.bonusDays,
+          sortOrder: pricing.sortOrder, isActive: pricing.isActive,
+        },
       });
     }
 

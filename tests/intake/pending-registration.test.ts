@@ -50,7 +50,7 @@ describe("pending registration (anonymous intake)", () => {
       data: { title: "Test Programme", slug: "test-programme", description: "Test programme", status: "PUBLISHED" },
     });
     const course = await testPrisma.course.create({
-      data: { title: "Financial Reporting", slug: "financial-reporting-test", code: "FR-TEST", description: "Test course", status: "PUBLISHED" },
+      data: { title: "Financial Reporting", slug: "financial-reporting-test", code: "FR-TEST", description: "Test course", tags: [], status: "PUBLISHED" },
     });
     await testPrisma.programCourse.create({ data: { programId: program.id, courseId: course.id } });
     testProgramId = program.id;

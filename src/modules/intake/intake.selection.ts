@@ -52,7 +52,7 @@ export async function resolveApplicantPaperSelection(
       programId,
       courseId: { in: uniqueCourseIds },
       course: {
-        deletedAt: null,
+        is: { deletedAt: null },
       },
     },
     select: {

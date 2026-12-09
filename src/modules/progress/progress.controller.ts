@@ -115,7 +115,12 @@ export const getProgressSummaryController = asyncHandler(
 export const getCourseProgressAdminController = asyncHandler(
   async (req: Request, res: Response) => {
     const { courseId } = req.params;
-    const data = await progressService.getCourseProgressAdmin(courseId as string);
+    const actor = req.user!;
+    const data = await progressService.getCourseProgressAdmin(
+      courseId as string,
+      actor.id,
+      actor.role,
+    );
 
     res.status(200).json({
       success: true,

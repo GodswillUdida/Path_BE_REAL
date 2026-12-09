@@ -40,6 +40,7 @@ export const PROGRAM_DETAIL_SELECT = {
     where: {
       course: {
         deletedAt: null,
+        status: "PUBLISHED",
       },
     },
 

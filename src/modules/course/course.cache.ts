@@ -22,7 +22,7 @@ import logger from "@/utils/logger";
 // CONFIG
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const NS            = `lms:course:${CACHE_VERSION}`;
 
 const TTL = {

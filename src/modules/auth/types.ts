@@ -1,4 +1,4 @@
-import { Role } from "@prisma/client";
+import { Role, StudentRegistrationSource } from "@prisma/client";
 
 export interface GoogleProfile {
   id: string; // Google's unique user ID
@@ -31,6 +31,7 @@ export interface SessionUser {
       | "WITHDRAWN"
       | "PENDING"
       | "REJECTED";
+    registrationSource: StudentRegistrationSource;
   } | null;
 }
 

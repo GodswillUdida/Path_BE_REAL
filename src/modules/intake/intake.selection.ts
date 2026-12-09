@@ -69,7 +69,7 @@ export async function resolveApplicantPaperSelection(
   }
 
   const byCourseId = new Map(
-    programCourses.map((item) => [item.courseId, item.course.title]),
+    programCourses.map((item) => [item.courseId, item.course.title] as const),
   );
 
   return uniqueCourseIds.map((courseId) => ({

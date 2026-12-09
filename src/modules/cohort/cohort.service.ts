@@ -97,6 +97,7 @@ export async function createCohortService(actor: Actor, input: CreateCohortInput
       slug,
       description: input.description,
       centre: input.centre,
+      learningMode: input.learningMode,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
       capacity: input.capacity,
@@ -129,6 +130,7 @@ export async function updateCohortService(actor: Actor, id: string, input: Updat
       ...(input.slug !== undefined ? { slug: input.slug } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.centre !== undefined ? { centre: input.centre } : {}),
+      ...(input.learningMode !== undefined ? { learningMode: input.learningMode } : {}),
       ...(input.startsAt !== undefined ? { startsAt: input.startsAt } : {}),
       ...(input.endsAt !== undefined ? { endsAt: input.endsAt } : {}),
       ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
@@ -288,6 +290,7 @@ export async function discoverCohortsService(query: {
   page: number;
   limit: number;
   centre?: string;
+  learningMode?: import("@prisma/client").LearningMode;
 }) {
   const { skip, take, page, limit } = paginate(query.page, query.limit);
   const now = new Date();
@@ -295,6 +298,7 @@ export async function discoverCohortsService(query: {
     skip,
     take,
     centre: query.centre,
+    learningMode: query.learningMode,
     now,
   });
   const data = rows.map((c) => ({
@@ -303,6 +307,7 @@ export async function discoverCohortsService(query: {
     slug: c.slug,
     description: c.description,
     centre: c.centre,
+    learningMode: c.learningMode,
     status: c.status,
     startsAt: c.startsAt,
     endsAt: c.endsAt,

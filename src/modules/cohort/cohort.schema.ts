@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CohortMemberStatus, CohortStatus } from "@prisma/client";
+import { CohortMemberStatus, CohortStatus, LearningMode } from "@prisma/client";
 
 const uuid = z.string().uuid();
 const nonEmpty = z.string().trim().min(1).max(200);
@@ -16,6 +16,7 @@ export const createCohortSchema = z
       .optional(),
     description: z.string().trim().max(5000).optional().nullable(),
     centre: z.string().trim().max(200).optional().nullable(),
+    learningMode: z.nativeEnum(LearningMode).default(LearningMode.PHYSICAL),
     startsAt: z.coerce.date().optional().nullable(),
     endsAt: z.coerce.date().optional().nullable(),
     capacity: z.number().int().positive().optional().nullable(),
@@ -99,6 +100,7 @@ export const discoveryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   centre: z.string().trim().max(200).optional(),
+  learningMode: z.nativeEnum(LearningMode).optional(),
 });
 
 export type CreateCohortInput = z.infer<typeof createCohortSchema>;

@@ -92,6 +92,8 @@ app.use(
   express.raw({ type: "application/json", limit: BODY_LIMIT }),
 );
 
+app.use(`${API_PREFIX}/webhooks/bunny`, express.raw({ type: "application/json", limit: BODY_LIMIT }));
+
 app.use(json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));
 

@@ -103,7 +103,6 @@ export interface ApplicantResponse {
     registrationSource: string;
     userId: string;
   } | null;
-  emailVerificationRequired?: boolean;
 }
 
 export interface ListApplicantsQuery {

@@ -75,8 +75,9 @@ datasource db {
  * |     It does NOT mean registered student. Registered student =
  * |     StudentProfile.status = ACTIVE. Guards must check the profile,
  * |     never the role enum.
- * | 13. StudentProfile is created by staff (manual/CSV) or by the verified
- * |     application workflow. Never as a course-purchase side effect.
+ * | 13. StudentProfile is created by staff (manual/CSV) or by the application
+ * |     workflow. Email verification is a separate account-security step.
+ * |     Never as a course-purchase side effect.
  * | 14. Community features (chat, live sessions, announcements) are
  * |     scoped to a Cohort. Authorization is ONE policy function:
  * |       admin/superadmin  -> any cohort

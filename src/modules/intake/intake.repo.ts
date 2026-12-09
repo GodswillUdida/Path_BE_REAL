@@ -13,6 +13,7 @@ import {
 } from "./intake.types";
 
 type Tx = Prisma.TransactionClient;
+import { badRequest } from "@/utils/errors";
 type Db = PrismaClient | Tx;
 
 export async function validateApplicantSelection(
@@ -23,10 +24,10 @@ export async function validateApplicantSelection(
     where: { id: input.programId, status: "PUBLISHED", deletedAt: null },
     select: { id: true },
   });
-  if (!program) throw new Error("APPLICATION_PROGRAM_UNAVAILABLE");
+  if (!program) throw badRequest("Select an available published programme", { code: "PROGRAM_UNAVAILABLE" });
 
   const courseIds = [...new Set(input.papers)];
-  if (courseIds.length !== input.papers.length) throw new Error("APPLICATION_DUPLICATE_COURSES");
+  if (courseIds.length !== input.papers.length) throw badRequest("Duplicate courses are not allowed", { code: "DUPLICATE_COURSES" });
   const courses = await db.course.findMany({
     where: {
       id: { in: courseIds },
@@ -36,7 +37,7 @@ export async function validateApplicantSelection(
     },
     select: { id: true },
   });
-  if (courses.length !== courseIds.length) throw new Error("APPLICATION_COURSES_INVALID");
+  if (courses.length !== courseIds.length) throw badRequest("Select courses that belong to the chosen published programme", { code: "INVALID_PROGRAM_COURSES" });
 
   if (input.cohortOfferId) {
     const offer = await db.cohortOffer.findFirst({
@@ -49,9 +50,9 @@ export async function validateApplicantSelection(
     });
     const now = new Date();
     if (!offer || (offer.opensAt && offer.opensAt > now) || (offer.closesAt && offer.closesAt < now)) {
-      throw new Error("APPLICATION_COHORT_OFFER_UNAVAILABLE");
+      throw badRequest("The selected cohort offer is no longer available", { code: "COHORT_OFFER_UNAVAILABLE" });
     }
-    if (offer.cohort.learningMode !== input.learningMode) throw new Error("APPLICATION_COHORT_MODE_MISMATCH");
+    if (offer.cohort.learningMode !== input.learningMode) throw badRequest("The selected cohort does not support this learning mode", { code: "COHORT_MODE_MISMATCH" });
   }
 }
 
@@ -65,7 +66,7 @@ async function getCourseSnapshots(tx: Tx, data: CreateApplicantInput) {
     },
     select: { id: true, title: true },
   });
-  if (courses.length !== data.papers.length) throw new Error("APPLICANT_COURSE_SELECTION_INVALID");
+  if (courses.length !== data.papers.length) throw badRequest("One or more selected courses are no longer available in this programme", { code: "INVALID_PROGRAM_COURSES" });
   return courses;
 }
 
@@ -345,7 +346,7 @@ export async function updateApplicant(
       await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
       if (papers.length > 0) {
         const programId = data.programId ?? current.programId;
-        if (!programId) throw new Error("APPLICANT_PROGRAM_REQUIRED");
+        if (!programId) throw badRequest("A programme is required when updating selected courses", { code: "PROGRAM_REQUIRED" });
         const courses = await tx.course.findMany({
           where: { id: { in: papers }, status: "PUBLISHED", deletedAt: null, programs: { some: { programId } } },
           select: { id: true, title: true },

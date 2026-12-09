@@ -214,7 +214,7 @@ export async function listCohorts(
 
 export async function listDiscoverable(
   db: Db,
-  q: { skip: number; take: number; centre?: string; now: Date },
+  q: { skip: number; take: number; centre?: string; learningMode?: import("@prisma/client").LearningMode; now: Date },
 ): Promise<{ rows: CohortDetail[]; total: number }> {
   const where: Prisma.CohortWhereInput = {
     deletedAt: null,

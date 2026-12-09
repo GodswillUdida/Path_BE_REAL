@@ -13,6 +13,61 @@ import {
 } from "./intake.types";
 
 type Tx = Prisma.TransactionClient;
+type Db = PrismaClient | Tx;
+
+export async function validateApplicantSelection(
+  db: Db,
+  input: Pick<CreateApplicantInput, "programId" | "learningMode" | "papers" | "cohortOfferId">,
+): Promise<void> {
+  const program = await db.program.findFirst({
+    where: { id: input.programId, status: "PUBLISHED", deletedAt: null },
+    select: { id: true },
+  });
+  if (!program) throw new Error("APPLICATION_PROGRAM_UNAVAILABLE");
+
+  const courseIds = [...new Set(input.papers)];
+  if (courseIds.length !== input.papers.length) throw new Error("APPLICATION_DUPLICATE_COURSES");
+  const courses = await db.course.findMany({
+    where: {
+      id: { in: courseIds },
+      status: "PUBLISHED",
+      deletedAt: null,
+      programs: { some: { programId: input.programId } },
+    },
+    select: { id: true },
+  });
+  if (courses.length !== courseIds.length) throw new Error("APPLICATION_COURSES_INVALID");
+
+  if (input.cohortOfferId) {
+    const offer = await db.cohortOffer.findFirst({
+      where: { id: input.cohortOfferId, isActive: true, cohort: { deletedAt: null, status: { in: ["UPCOMING", "ACTIVE"] } } },
+      select: {
+        opensAt: true,
+        closesAt: true,
+        cohort: { select: { learningMode: true } },
+      },
+    });
+    const now = new Date();
+    if (!offer || (offer.opensAt && offer.opensAt > now) || (offer.closesAt && offer.closesAt < now)) {
+      throw new Error("APPLICATION_COHORT_OFFER_UNAVAILABLE");
+    }
+    if (offer.cohort.learningMode !== input.learningMode) throw new Error("APPLICATION_COHORT_MODE_MISMATCH");
+  }
+}
+
+async function getCourseSnapshots(tx: Tx, data: CreateApplicantInput) {
+  const courses = await tx.course.findMany({
+    where: {
+      id: { in: data.papers },
+      status: "PUBLISHED",
+      deletedAt: null,
+      programs: { some: { programId: data.programId } },
+    },
+    select: { id: true, title: true },
+  });
+  if (courses.length !== data.papers.length) throw new Error("APPLICANT_COURSE_SELECTION_INVALID");
+  return courses;
+}
 
 const applicantDetailSelect = {
   id: true,
@@ -29,12 +84,22 @@ const applicantDetailSelect = {
   documents: true,
   status: true,
   userId: true,
+  programId: true,
+  learningMode: true,
+  program: { select: { id: true, title: true, slug: true } },
   cohortOfferId: true,
   approvedAt: true,
   autoApproved: true,
   createdAt: true,
   updatedAt: true,
-  papers: { select: { id: true, paperName: true } },
+  papers: {
+    select: {
+      id: true,
+      paperName: true,
+      courseId: true,
+      course: { select: { id: true, title: true, code: true } },
+    },
+  },
   employment: {
     select: { id: true, placeOfWork: true, position: true },
   },
@@ -87,6 +152,7 @@ export async function insertApplicantWithProfile(
     if (existingApplicant) return existingApplicant;
   }
 
+  const courseSnapshots = await getCourseSnapshots(tx, data);
   const applicant = await tx.applicant.create({
     data: {
       fullName: data.fullName,
@@ -96,6 +162,8 @@ export async function insertApplicantWithProfile(
       lectureCenter: data.lectureCenter || null,
       previousCenter: data.previousCenter || null,
       isNewStudent: data.isNewStudent,
+      programId: data.programId,
+      learningMode: data.learningMode,
       level: data.level || null,
       careerChallenges: data.careerChallenges || null,
       referredBy: data.referredBy || null,
@@ -105,7 +173,7 @@ export async function insertApplicantWithProfile(
       cohortOfferId: data.cohortOfferId || null,
       papers: {
         createMany: {
-          data: data.papers.map((paperName) => ({ paperName })),
+          data: courseSnapshots.map((course) => ({ paperName: course.title, courseId: course.id })),
         },
       },
       employment: data.employment
@@ -237,6 +305,8 @@ export async function updateApplicant(
 ) {
   return prisma.$transaction(async (tx: Tx) => {
     const { employment, sponsor, papers, ...mainData } = data;
+    const current = await tx.applicant.findUnique({ where: { id }, select: { programId: true } });
+    if (!current) throw new Error("APPLICANT_NOT_FOUND");
     const applicant = await tx.applicant.update({ where: { id }, data: mainData });
 
     if (employment !== undefined) {
@@ -274,8 +344,15 @@ export async function updateApplicant(
     if (papers !== undefined && Array.isArray(papers)) {
       await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
       if (papers.length > 0) {
+        const programId = data.programId ?? current.programId;
+        if (!programId) throw new Error("APPLICANT_PROGRAM_REQUIRED");
+        const courses = await tx.course.findMany({
+          where: { id: { in: papers }, status: "PUBLISHED", deletedAt: null, programs: { some: { programId } } },
+          select: { id: true, title: true },
+        });
+        if (courses.length !== papers.length) throw new Error("APPLICANT_COURSE_SELECTION_INVALID");
         await tx.applicantPaper.createMany({
-          data: papers.map((paperName) => ({ applicantId: id, paperName })),
+          data: courses.map((course) => ({ applicantId: id, paperName: course.title, courseId: course.id })),
         });
       }
     }

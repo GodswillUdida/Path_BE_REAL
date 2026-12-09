@@ -12,6 +12,8 @@ export interface CreateApplicantInput {
   programId: string;
   learningMode: LearningMode;
   level?: string;
+  programId?: string;
+  learningMode?: import("@prisma/client").LearningMode;
   careerChallenges?: string;
   referredBy?: string;
   documents?: string[];

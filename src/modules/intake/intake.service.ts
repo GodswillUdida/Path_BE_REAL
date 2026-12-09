@@ -10,6 +10,7 @@ import {
   listApplicants,
   updateApplicant,
   updateApplicantStatus,
+  validateApplicantSelection,
 } from "./intake.repo";
 import {
   CreateApplicantInput,
@@ -41,6 +42,9 @@ const formatApplicantResponse = (
   documents: applicant.documents || [],
   status: applicant.status,
   userId: applicant.userId,
+  programId: applicant.programId,
+  learningMode: applicant.learningMode,
+  program: applicant.program,
   cohortOfferId: applicant.cohortOfferId,
   createdAt: applicant.createdAt,
   updatedAt: applicant.updatedAt,
@@ -75,6 +79,8 @@ export const registerApplicantService = async (
 ): Promise<RegisterOutcome> => {
   const email = normalizeEmail(input.email);
   input = { ...input, email };
+
+  await validateApplicantSelection(prisma, input);
 
   if (!ctx.sessionUserId) {
     return { kind: "pending", pending: await startPendingRegistration(prisma, input, { ipAddress: ctx.ipAddress }) };

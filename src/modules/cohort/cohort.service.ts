@@ -121,6 +121,11 @@ export async function updateCohortService(actor: Actor, id: string, input: Updat
   if (existing.status === "ARCHIVED" || existing.status === "CANCELLED") {
     throw badRequest("Cannot edit an archived or cancelled cohort", { code: "COHORT_IMMUTABLE" });
   }
+  if (input.learningMode && input.learningMode !== existing.learningMode) {
+    if (existing.status !== "DRAFT" || await repo.hasCohortActivity(prisma, id)) {
+      throw conflict("Learning mode cannot change after a cohort has been opened or used", { code: "COHORT_MODE_IMMUTABLE" });
+    }
+  }
   if (input.slug && (await repo.slugExists(prisma, input.slug, id))) {
     throw conflict("A cohort with this slug already exists", { code: "SLUG_TAKEN" });
   }

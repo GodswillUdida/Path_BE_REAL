@@ -46,7 +46,8 @@ export async function validateApplicantSelection(
       select: {
         opensAt: true,
         closesAt: true,
-        cohort: { select: { learningMode: true } },
+        includesCourseAccess: true,
+        cohort: { select: { learningMode: true, courses: { select: { courseId: true } } } },
       },
     });
     const now = new Date();
@@ -54,10 +55,21 @@ export async function validateApplicantSelection(
       throw badRequest("The selected cohort offer is no longer available", { code: "COHORT_OFFER_UNAVAILABLE" });
     }
     if (offer.cohort.learningMode !== input.learningMode) throw badRequest("The selected cohort does not support this learning mode", { code: "COHORT_MODE_MISMATCH" });
+    if (offer.includesCourseAccess) {
+      const cohortCourseIds = new Set(offer.cohort.courses.map((course) => course.courseId));
+      if (!courseIds.every((courseId) => cohortCourseIds.has(courseId))) {
+        throw badRequest("The selected courses must be assigned to the chosen cohort offer", { code: "COHORT_COURSES_MISMATCH" });
+      }
+    }
   }
 }
 
 async function getCourseSnapshots(tx: Tx, data: CreateApplicantInput) {
+  const program = await tx.program.findFirst({
+    where: { id: data.programId, status: "PUBLISHED", deletedAt: null },
+    select: { id: true },
+  });
+  if (!program) throw badRequest("The selected programme is no longer available", { code: "PROGRAM_UNAVAILABLE" });
   const courses = await tx.course.findMany({
     where: {
       id: { in: data.papers },

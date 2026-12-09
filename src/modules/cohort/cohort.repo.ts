@@ -133,6 +133,15 @@ export async function findCohortRow(
   });
 }
 
+export async function hasCohortActivity(db: Db, cohortId: string): Promise<boolean> {
+  const [members, applicants, orderItems] = await Promise.all([
+    db.cohortMember.count({ where: { cohortId } }),
+    db.applicant.count({ where: { cohortOffer: { cohortId } } }),
+    db.orderItem.count({ where: { cohortOffer: { cohortId } } }),
+  ]);
+  return members > 0 || applicants > 0 || orderItems > 0;
+}
+
 export async function slugExists(db: Db, slug: string, excludeId?: string): Promise<boolean> {
   const row = await db.cohort.findFirst({
     where: { slug, ...(excludeId ? { id: { not: excludeId } } : {}) },

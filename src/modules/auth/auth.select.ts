@@ -7,7 +7,7 @@ export const sessionUserSelect = {
   role: true,
   emailVerified: true,
   profileImage: true,
-  studentProfile: { select: { status: true } },
+  studentProfile: { select: { status: true, registrationSource: true } },
 } satisfies Prisma.UserSelect;
 
 /** Derived from the select, so the type cannot drift from what the DB returns. */

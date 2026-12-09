@@ -95,7 +95,8 @@ export const registerApplicantService = async (
   input = { ...input, email };
 
   if (!ctx.sessionUserId) {
-    if (!input.password) {
+    const password = input.password;
+    if (!password) {
       throw badRequest("Password is required to create your account", {
         code: "PASSWORD_REQUIRED",
       });
@@ -115,12 +116,6 @@ export const registerApplicantService = async (
       });
     }
 
-    const password = input.password;
-    if (!password) {
-      throw badRequest("Password is required to create your account", {
-        code: "PASSWORD_REQUIRED",
-      });
-    }
     const passwordHash = await hashPassword(password);
 
     try {

@@ -59,10 +59,14 @@ function hashesEqual(a: string, b: string): boolean {
   return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
 }
 
-function verifyUrl(pendingId: string): string {
+function verifyUrl(pendingId: string, codeExpiresAt: Date, resendAvailableAt: Date): string {
   const base = process.env.FRONTEND_URL;
   if (!base) throw new Error("FRONTEND_URL is not configured");
-  return `${base.replace(/\/$/, "")}/apply/verify?pending=${encodeURIComponent(pendingId)}`;
+  const url = new URL("/apply/verify", base);
+  url.searchParams.set("pending", pendingId);
+  url.searchParams.set("expires", codeExpiresAt.toISOString());
+  url.searchParams.set("resend", resendAvailableAt.toISOString());
+  return url.toString();
 }
 
 async function sendVerificationEmail(
@@ -70,9 +74,11 @@ async function sendVerificationEmail(
   name: string,
   code: string,
   pendingId: string,
+  codeExpiresAt: Date,
+  resendAvailableAt: Date,
 ): Promise<void> {
   try {
-    await enqueueAuthEmail({ type: "application-verification", to, name, code, verifyUrl: verifyUrl(pendingId) });
+    await enqueueAuthEmail({ type: "application-verification", to, name, code, verifyUrl: verifyUrl(pendingId, codeExpiresAt, resendAvailableAt) });
   } catch (err) {
     logger.error("PENDING_REGISTRATION_EMAIL_ENQUEUE_FAILED", {
       pendingId,
@@ -144,7 +150,8 @@ export async function startPendingRegistration(
     });
   });
 
-  await sendVerificationEmail(email, input.fullName, code, id);
+  const resendAvailableAt = new Date(now.getTime() + PENDING_LIMITS.RESEND_COOLDOWN_MS);
+  await sendVerificationEmail(email, input.fullName, code, id, codeExpiresAt, resendAvailableAt);
 
   return {
     pendingId: id,
@@ -239,6 +246,7 @@ export async function resendPendingRegistration(
   }
 
   const form = row.payload as unknown as Partial<CreateApplicantInput>;
-  await sendVerificationEmail(row.email, form.fullName ?? "there", code, row.id);
-  return { resendAvailableAt: new Date(now.getTime() + PENDING_LIMITS.RESEND_COOLDOWN_MS), codeExpiresAt };
+  const resendAvailableAt = new Date(now.getTime() + PENDING_LIMITS.RESEND_COOLDOWN_MS);
+  await sendVerificationEmail(row.email, form.fullName ?? "there", code, row.id, codeExpiresAt, resendAvailableAt);
+  return { resendAvailableAt, codeExpiresAt };
 }

@@ -124,41 +124,41 @@ export async function createProgram({
 // GET
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function getProgram(id: string): Promise<ProgramDetail> {
+export async function getProgram(id: string, includeUnpublished = false): Promise<ProgramDetail> {
   return withMetrics("program.get", async () => {
-    const cached = await cache.getCachedProgramDetail(id);
+    const cached = includeUnpublished ? null : await cache.getCachedProgramDetail(id);
 
     if (cached) {
       return cached;
     }
 
-    const program = await repo.findProgramById(id);
+    const program = await repo.findProgramById(id, includeUnpublished);
 
     if (!program) {
       throw notFound("Program not found");
     }
 
-    await cache.setCachedProgram(program);
+    if (!includeUnpublished) await cache.setCachedProgram(program);
 
     return program;
   });
 }
 
-export async function getProgramBySlug(slug: string): Promise<ProgramDetail> {
+export async function getProgramBySlug(slug: string, includeUnpublished = false): Promise<ProgramDetail> {
   return withMetrics("program.getBySlug", async () => {
-    const cached = await cache.getCachedProgramBySlug(slug);
+    const cached = includeUnpublished ? null : await cache.getCachedProgramBySlug(slug);
 
     if (cached) {
       return cached;
     }
 
-    const program = await repo.findProgramBySlug(slug);
+    const program = await repo.findProgramBySlug(slug, includeUnpublished);
 
     if (!program) {
       throw notFound("Program not found");
     }
 
-    await cache.setCachedProgram(program);
+    if (!includeUnpublished) await cache.setCachedProgram(program);
 
     return program;
   });
@@ -168,27 +168,28 @@ export async function getProgramBySlug(slug: string): Promise<ProgramDetail> {
 // LIST
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function listPrograms(query: ListProgramsQuery): Promise<{
+export async function listPrograms(query: ListProgramsQuery, includeUnpublished = false): Promise<{
   data: ProgramSummary[];
   meta: ReturnType<typeof buildMeta>;
 }> {
   return withMetrics("program.list", async () => {
-    const cached = await cache.getCachedProgramList(query);
+    const effectiveQuery = includeUnpublished ? query : { ...query, status: "PUBLISHED" as const };
+    const cached = includeUnpublished ? null : await cache.getCachedProgramList(effectiveQuery);
 
     if (cached) {
       return {
         data: cached.data,
-        meta: buildMeta(query, cached.total),
+        meta: buildMeta(effectiveQuery, cached.total),
       };
     }
 
-    const result = await repo.paginatePrograms(query);
+    const result = await repo.paginatePrograms(effectiveQuery);
 
-    await cache.setCachedProgramList(query, result);
+    if (!includeUnpublished) await cache.setCachedProgramList(effectiveQuery, result);
 
     return {
       data: result.data,
-      meta: buildMeta(query, result.total),
+      meta: buildMeta(effectiveQuery, result.total),
     };
   });
 }

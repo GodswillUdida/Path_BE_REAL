@@ -100,9 +100,9 @@ export function issueTokens(
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, REFRESH_COOKIE_OPTIONS);
 
   return res.status(statusCode).json({
+    ...extra,
     success: true,
     // accessToken: result.tokens.accessToken,
     user: result.user,
-    ...extra,
-  });
+  });;
 }

@@ -232,7 +232,16 @@ export async function authenticate(
   if (!user || !passwordHash || !match) {
     throw unauthorized("Invalid email or password");
   }
-  if (!user.emailVerified) throw unauthorized("Email not verified");
+  // Email verification is temporarily deferred for applicants. Permit
+  // password login only for an ACTIVE application-created StudentProfile;
+  // all other unverified accounts must complete the normal verification flow.
+  const mayLoginBeforeEmailVerification =
+    user.studentProfile?.status === "ACTIVE" &&
+    user.studentProfile.registrationSource === "APPLICATION";
+
+  if (!user.emailVerified && !mayLoginBeforeEmailVerification) {
+    throw unauthorized("Email not verified");
+  }
 
   const { accounts: _accounts, ...sessionUser } = user;
   return createSessionAndTokens(sessionUser, meta, "credentials");

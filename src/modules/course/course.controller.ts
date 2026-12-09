@@ -55,7 +55,12 @@ export const createCourseController = asyncHandler(
 export const listCoursesController = asyncHandler(
   async (req: Request, res: Response) => {
     const query = listCoursesQuerySchema.parse(req.query);
-    const result = await svc.listCourses(query);
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
+    const programId = req.params.programId as string | undefined;
+    const result = await svc.listCourses(
+      { ...query, ...(programId ? { programId } : {}) },
+      includeUnpublished,
+    );
 
     return res.json({
       success: true,
@@ -71,7 +76,8 @@ export const listCoursesController = asyncHandler(
 
 export const getCourseController = asyncHandler(
   async (req: Request, res: Response) => {
-    const course = await svc.getCourse(req.params.id as string);
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
+    const course = await svc.getCourse(req.params.id as string, includeUnpublished);
     return res.json({ success: true, data: course });
   },
 );
@@ -82,7 +88,8 @@ export const getCourseController = asyncHandler(
 
 export const getCourseBySlugController = asyncHandler(
   async (req: Request, res: Response) => {
-    const course = await svc.getCourseBySlug(req.params.courseSlug as string);
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
+    const course = await svc.getCourseBySlug(req.params.courseSlug as string, includeUnpublished);
     return res.json({ success: true, data: course });
   },
 );
@@ -93,9 +100,11 @@ export const getCourseBySlugController = asyncHandler(
 
 export const getCourseBySlugAndProgramController = asyncHandler(
   async (req: Request, res: Response) => {
+    const includeUnpublished = req.user?.role === "admin" || req.user?.role === "superadmin";
     const course = await svc.getCourseBySlugAndProgram(
       req.params.programSlug as string,
       req.params.courseSlug as string,
+      includeUnpublished,
     );
     return res.json({ success: true, data: course });
   },

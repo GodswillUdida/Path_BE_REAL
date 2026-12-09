@@ -116,6 +116,14 @@ export async function getCachedProgramBySlug(
 }
 
 export async function setCachedProgram(program: ProgramDetail): Promise<void> {
+  // Public cache must never contain draft or archived programmes. Admin
+  // reads bypass this cache; invalidating here also clears a previously
+  // published representation after a status transition.
+  if (program.status !== "PUBLISHED") {
+    await invalidateProgram(program.id, undefined, program.slug);
+    return;
+  }
+
   await Promise.all([
     cacheSet(detailKey(program.id), program, TTL.DETAIL),
     cacheSet(slugKey(program.slug), program, TTL.DETAIL),

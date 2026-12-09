@@ -1,5 +1,5 @@
 // src/modules/payment/payment.routes.ts
-import { Router, raw } from "express";
+import { Router } from "express";
 import {
   initializePaymentController,
   verifyPaymentController, // ← new
@@ -19,7 +19,6 @@ r.get("/verify",
 // Webhook – raw body parser applied ONLY to this route (correct & secure)
 r.post(
   "/webhook/paystack",
-  raw({ type: "application/json", limit: "1mb" }), // use your BODY_LIMIT here
   paystackWebhookController,
 );
 

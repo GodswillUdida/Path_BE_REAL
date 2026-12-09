@@ -320,7 +320,10 @@ export async function updateApplicant(
   return prisma.$transaction(async (tx: Tx) => {
     const { employment, sponsor, papers, ...mainData } = data;
     const current = await tx.applicant.findUnique({ where: { id }, select: { programId: true } });
-    if (!current) throw new Error("APPLICANT_NOT_FOUND");
+    if (!current) throw badRequest("Applicant not found", { code: "APPLICANT_NOT_FOUND" });
+    if (data.programId && data.programId !== current.programId && papers === undefined) {
+      throw badRequest("Reselect the courses when changing an applicant’s programme", { code: "COURSES_REQUIRED_FOR_PROGRAM_CHANGE" });
+    }
     const applicant = await tx.applicant.update({ where: { id }, data: mainData });
 
     if (employment !== undefined) {

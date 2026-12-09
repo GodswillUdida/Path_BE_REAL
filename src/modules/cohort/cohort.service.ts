@@ -109,7 +109,7 @@ export async function createCohortService(actor: Actor, input: CreateCohortInput
       action: "COHORT_CREATED",
       targetType: "Cohort",
       targetId: cohort.id,
-      metadata: { slug: cohort.slug, name: cohort.name },
+      metadata: { slug: cohort.slug, name: cohort.name, learningMode: cohort.learningMode },
     });
     return cohort;
   });

@@ -734,9 +734,8 @@ model Cohort {
   description String?
 
   /**
-   * Physical lecture centre. Free text on purpose, aligned with
-   * Applicant.lectureCenter. Promote to a model only if centres gain
-   * their own behaviour (address, staff, capacity).
+   * Optional physical location for PHYSICAL/HYBRID groups; null for online groups.
+   * Kept as free text until centres need their own lifecycle and permissions.
    */
   centre String?
 

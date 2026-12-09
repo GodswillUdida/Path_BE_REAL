@@ -3,19 +3,13 @@ import { authGuard } from "@/middleware/authGuard";
 import { optionalAuth } from "@/middleware/optionalAuth";
 import { roleGuard } from "@/middleware/roleGuard";
 import prisma from "@/lib/prisma";
-import {
-  intakeRegisterLimiter,
-  intakeResendLimiter,
-  intakeVerifyLimiter,
-} from "@/middleware/Ratelimiter.middleware";
+import { intakeRegisterLimiter } from "@/middleware/Ratelimiter.middleware";
 import { createIntakeControllers } from "./intake.controller";
 
 const router = Router();
 
 const {
   registerApplicantController,
-  verifyRegistrationController,
-  resendRegistrationController,
   listApplicantsController,
   getApplicantController,
   updateApplicantController,
@@ -24,11 +18,8 @@ const {
   getStatsController,
 } = createIntakeControllers(prisma);
 
-// Public registration with optional session. Anonymous: password is set only on /register/verify.
+// Public application registration. Anonymous applicants receive an account and session immediately.
 router.post("/register", intakeRegisterLimiter, optionalAuth, registerApplicantController);
-// Anonymous applicants prove email ownership here; only then is the account created.
-router.post("/register/verify", intakeVerifyLimiter, verifyRegistrationController);
-router.post("/register/resend", intakeResendLimiter, resendRegistrationController);
 
 router.get(
   "/stats",

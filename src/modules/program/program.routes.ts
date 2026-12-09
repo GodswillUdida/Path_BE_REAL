@@ -47,6 +47,7 @@ import { Router } from "express";
 import * as ctrl from "./program.controller";
 
 import { authGuard } from "@/middleware/authGuard";
+import { optionalAuth } from "@/middleware/optionalAuth";
 import { roleGuard } from "@/middleware/roleGuard";
 import { uploadSingleImage } from "@/config/multer";
 
@@ -75,6 +76,7 @@ const router = Router();
  */
 router.get(
   "/",
+  optionalAuth,
   // rateLimiter({ windowMs: 60_000, max: 100 }),
   ctrl.listProgramsController,
 );
@@ -88,6 +90,7 @@ router.get(
  */
 router.get(
   "/by-slug/:slug",
+  optionalAuth,
   // rateLimiter({ windowMs: 60_000, max: 100 }),
   ctrl.getProgramBySlugController,
 );
@@ -101,6 +104,7 @@ router.get(
  */
 router.get(
   "/:id",
+  optionalAuth,
   // rateLimiter({ windowMs: 60_000, max: 120 }),
   ctrl.getProgramController,
 );

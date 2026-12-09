@@ -310,15 +310,15 @@ export async function createCourse({
 // GET BY ID — cache-through
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function getCourse(courseId: string): Promise<CourseDetail> {
+export async function getCourse(courseId: string, includeUnpublished = false): Promise<CourseDetail> {
   return withMetrics("course.get", async () => {
-    const cached = await cache.getCachedCourseDetail(courseId);
+    const cached = includeUnpublished ? null : await cache.getCachedCourseDetail(courseId);
     if (cached) return cached;
 
-    const course = await repo.findCourseById(courseId);
+    const course = await repo.findCourseById(courseId, includeUnpublished);
     if (!course) throw notFound("Course not found");
 
-    await cache.setCachedCourseDetail(course);
+    if (!includeUnpublished) await cache.setCachedCourseDetail(course);
     return course;
   });
 }
@@ -329,15 +329,16 @@ export async function getCourse(courseId: string): Promise<CourseDetail> {
 
 export async function getCourseBySlug(
   courseSlug: string,
+  includeUnpublished = false,
 ): Promise<CourseDetail> {
   return withMetrics("course.getBySlug", async () => {
-    const cached = await cache.getCachedCourseBySlug(courseSlug);
+    const cached = includeUnpublished ? null : await cache.getCachedCourseBySlug(courseSlug);
     if (cached) return cached;
 
-    const course = await repo.findCourseBySlug(courseSlug);
+    const course = await repo.findCourseBySlug(courseSlug, includeUnpublished);
     if (!course) throw notFound("Course not found");
 
-    await cache.setCachedCourseDetail(course);
+    if (!includeUnpublished) await cache.setCachedCourseDetail(course);
     return course;
   });
 }
@@ -345,9 +346,10 @@ export async function getCourseBySlug(
 export async function getCourseBySlugAndProgram(
   programSlug: string,
   courseSlug: string,
+  includeUnpublished = false,
 ): Promise<CourseDetail> {
   return withMetrics("course.getBySlugAndProgram", async () => {
-    const cached = await cache.getCachedCourseBySlug(courseSlug);
+    const cached = includeUnpublished ? null : await cache.getCachedCourseBySlug(courseSlug);
     if (cached) {
       // Cache hit — verify program linkage (see note below)
       const linkedToProgram = cached.programs.some(
@@ -359,10 +361,11 @@ export async function getCourseBySlugAndProgram(
     const course = await repo.findCourseBySlugAndProgram(
       programSlug,
       courseSlug,
+      includeUnpublished,
     );
     if (!course) throw notFound("Course not found");
 
-    await cache.setCachedCourseDetail(course);
+    if (!includeUnpublished) await cache.setCachedCourseDetail(course);
     return course;
   });
 }
@@ -371,17 +374,18 @@ export async function getCourseBySlugAndProgram(
 // LIST — cache-through
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function listCourses(query: ListCoursesQuery) {
+export async function listCourses(query: ListCoursesQuery, includeUnpublished = false) {
   return withMetrics("course.list", async () => {
-    const cached = await cache.getCachedCourseList(query);
+    const effectiveQuery = includeUnpublished ? query : { ...query, status: "PUBLISHED" as const };
+    const cached = includeUnpublished ? null : await cache.getCachedCourseList(effectiveQuery);
     if (cached) {
-      return { data: cached.data, meta: buildMeta(query, cached.total) };
+      return { data: cached.data, meta: buildMeta(effectiveQuery, cached.total) };
     }
 
-    const { data, total } = await repo.paginateCourses(query);
-    await cache.setCachedCourseList(query, { data, total });
+    const { data, total } = await repo.paginateCourses(effectiveQuery);
+    if (!includeUnpublished) await cache.setCachedCourseList(effectiveQuery, { data, total });
 
-    return { data, meta: buildMeta(query, total) };
+    return { data, meta: buildMeta(effectiveQuery, total) };
   });
 }
 

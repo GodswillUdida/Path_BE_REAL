@@ -172,8 +172,8 @@ model Applicant {
   status ApplicantStatus @default(PENDING)
 
   /**
-   * Linked when the verified application workflow creates a StudentProfile
-   * or staff register an approved applicant. One applicant -> at most one
+   * Linked when the application workflow creates a StudentProfile
+   * or staff register an applicant. Email verification is separate. One applicant -> at most one
    * StudentProfile. Application submission does not itself approve the
    * Applicant record.
    */

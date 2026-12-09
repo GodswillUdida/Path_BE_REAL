@@ -91,6 +91,7 @@ export function issueTokens(
   res: Response,
   result: AuthResult,
   statusCode = 200,
+  extra: Record<string, unknown> = {},
 ) {
   const accessToken = result.tokens.accessToken;
   const refreshToken = result.tokens.refreshToken;
@@ -102,5 +103,6 @@ export function issueTokens(
     success: true,
     // accessToken: result.tokens.accessToken,
     user: result.user,
+    ...extra,
   });
 }

@@ -267,17 +267,38 @@ async function safeDeleteStorageKeys(keys: string[]): Promise<void> {
 // CREATE
 // ─────────────────────────────────────────────────────────────────────────────
 
+type TopicActor = { id: string; role: string };
+
+function assertTopicWriteAccess(
+  actor: TopicActor,
+  courseInstructorId: string | null,
+): void {
+  if (actor.role === "admin" || actor.role === "superadmin") return;
+  if (actor.role !== "instructor" || courseInstructorId !== actor.id) {
+    throw forbidden("You do not have permission to modify topics in this course");
+  }
+}
+
 export const createTopic = async (
   moduleId: string,
   data: CreateTopicInput,
   videoFile: Express.Multer.File,
   resourceFiles: Express.Multer.File[] = [],
+  actor: TopicActor,
   idempotencyKey?: string,
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
     const allTempFiles = [videoFile, ...resourceFiles];
 
     try {
+      const module = await repo.findModuleForTopicWrite(moduleId);
+      if (!module) {
+        throw notFound("Module not found or associated course is archived");
+      }
+      assertTopicWriteAccess(actor, module.instructorId);
+
+      // Authorization must run before idempotency replay; otherwise a caller
+      // who knows a key could retrieve another instructor's created topic.
       if (idempotencyKey) {
         const existing =
           await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
@@ -289,11 +310,6 @@ export const createTopic = async (
 
       if (!videoFile.mimetype.startsWith("video/")) {
         throw badRequest("Invalid video type");
-      }
-
-      const module = await repo.findModuleForTopicWrite(moduleId);
-      if (!module) {
-        throw notFound("Module not found or associated course is archived");
       }
 
       const topicId = crypto.randomUUID();
@@ -358,9 +374,14 @@ export const updateTopic = async (
   id: string,
   data: UpdateTopicInput,
   newResourceFiles: Express.Multer.File[] = [],
+  actor: TopicActor,
 ): Promise<void> => {
   return withMetrics("topic.update", async () => {
     try {
+      const existing = await repo.findTopicForWrite(id);
+      if (!existing) throw notFound("Topic not found");
+      assertTopicWriteAccess(actor, existing.courseInstructorId);
+
       let resourceOps: ResourceUpdateOp[] | undefined;
 
       if (data.resources !== undefined) {
@@ -419,12 +440,13 @@ export const updateTopic = async (
 // DELETE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const deleteTopic = async (id: string): Promise<boolean> => {
+export const deleteTopic = async (id: string, actor: TopicActor): Promise<boolean> => {
   return withMetrics("topic.delete", async () => {
     const existing = await repo.findTopicForWrite(id);
     if (!existing) {
       throw notFound("Topic not found");
     }
+    assertTopicWriteAccess(actor, existing.courseInstructorId);
 
     const { storageKeys } = await repo.softDeleteTopic(id);
 

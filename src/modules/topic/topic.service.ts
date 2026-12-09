@@ -18,7 +18,7 @@ import crypto from "crypto";
 import { ResourceStatus, ResourceType } from "@prisma/client";
 import type { VideoStatus } from "@prisma/client";
 
-import { badRequest, forbidden, notFound } from "../../utils/errors";
+import { badRequest, conflict, forbidden, notFound } from "../../utils/errors";
 import logger from "@/utils/logger";
 import { withMetrics } from "../../utils/observability";
 import { BunnyClient } from "@/utils/bunny.client";
@@ -297,20 +297,24 @@ export const createTopic = async (
       }
       assertTopicWriteAccess(actor, module.instructorId);
 
-      // Authorization must run before idempotency replay; otherwise a caller
-      // who knows a key could retrieve another instructor's created topic.
+      if (!videoFile.mimetype.startsWith("video/")) {
+        throw badRequest("Invalid video type");
+      }
+
+      // Authorization and module scope must be checked before idempotency
+      // replay; a key from another module must never disclose that topic.
       if (idempotencyKey) {
         const existing =
           await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
         if (existing) {
+          if (existing.moduleId !== moduleId) {
+            throw conflict("Idempotency key has already been used for another topic");
+          }
           await cleanupTempFiles(allTempFiles);
           return existing;
         }
       }
 
-      if (!videoFile.mimetype.startsWith("video/")) {
-        throw badRequest("Invalid video type");
-      }
 
       const topicId = crypto.randomUUID();
 

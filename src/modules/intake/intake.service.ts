@@ -1,6 +1,6 @@
 import { PrismaClient, ApplicantStatus } from "@prisma/client";
 import {
-  createApplicantWithProfile,
+  insertApplicantWithProfile,
   deleteApplicant,
   existsByEmail,
   findApplicantByEmail,
@@ -20,6 +20,7 @@ import {
 import { badRequest, conflict, forbidden, unauthorized } from "@/utils/errors";
 
 import { startPendingRegistration, type PendingStarted } from "./pending-registration.service";
+import { resolveApplicantPaperSelection } from "./intake.selection";
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
@@ -101,7 +102,14 @@ export const registerApplicantService = async (
     throw conflict("An application with this email already exists", { code: "APPLICANT_ALREADY_EXISTS" });
   }
 
-  const applicant = await createApplicantWithProfile(prisma, input, sessionUser.id);
+  const applicant = await prisma.$transaction(async (tx) => {
+    const paperSelections = await resolveApplicantPaperSelection(
+      tx,
+      input.programId,
+      input.papers,
+    );
+    return insertApplicantWithProfile(tx, input, sessionUser.id, paperSelections);
+  });
   return { kind: "registered", applicant: formatApplicantResponse(applicant) };
 };
 
@@ -152,7 +160,18 @@ export const updateApplicantService = async (
     }
   }
 
-  await updateApplicant(prisma, id, input);
+  await prisma.$transaction(async (tx) => {
+    const effectiveProgramId = input.programId ?? existing.programId;
+    const paperSelections =
+      input.papers !== undefined
+        ? await resolveApplicantPaperSelection(
+            tx,
+            effectiveProgramId ?? "",
+            input.papers,
+          )
+        : undefined;
+    await updateApplicant(tx, id, input, paperSelections);
+  });
   const fullUpdated = await getApplicantById(prisma, id);
   return formatApplicantResponse(fullUpdated!);
 };

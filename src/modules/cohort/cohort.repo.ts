@@ -442,7 +442,7 @@ export async function updateOffer(tx: Tx, id: string, data: Prisma.CohortOfferUp
 export async function findOffer(db: Db, id: string) {
   return db.cohortOffer.findUnique({
     where: { id },
-    include: { cohort: { select: { id: true, name: true, status: true, learningMode: true, deletedAt: true } } },
+    include: { cohort: { select: { id: true, name: true, status: true, learningMode: true, centre: true, startsAt: true, endsAt: true, deletedAt: true } } },
   });
 }
 

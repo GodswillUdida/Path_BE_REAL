@@ -5,6 +5,7 @@
  */
 
 import prisma from "@/lib/prisma";
+import { forbidden } from "@/utils/errors";
 import { withTransaction } from "@/utils/withTransaction";
 import { assertEnrollmentOwnership, assertTopicInCourse } from "./progress.guard";
 import { ProgressRepo } from "./progress.repo";
@@ -205,17 +206,33 @@ export const getProgressSummary = async (userId: string) => {
   };
 };
 
-export const getCourseProgressAdmin = async (courseId: string) => {
+export const getCourseProgressAdmin = async (
+  courseId: string,
+  actorId: string,
+  actorRole: string,
+) => {
+  if (actorRole === "instructor") {
+    const ownedCourse = await prisma.course.findFirst({
+      where: { id: courseId, instructorId: actorId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!ownedCourse) {
+      throw forbidden("You do not have permission to view this course's progress");
+    }
+  }
+
   const enrollments = await prisma.enrollment.findMany({
     where: { courseId },
     select: {
       id: true,
-      user: true,
+      user: { select: { id: true, name: true, email: true } },
       progressRecords: { select: { completed: true, updatedAt: true } },
     },
   });
 
-  const totalTopics = await prisma.topic.count({ where: { module: { courseId } } });
+  const totalTopics = await prisma.topic.count({
+    where: { deletedAt: null, module: { courseId, deletedAt: null } },
+  });
 
   return enrollments.map((e) => {
     const completedCount = e.progressRecords.filter((p) => p.completed).length;

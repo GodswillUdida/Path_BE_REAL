@@ -202,7 +202,25 @@ export const bunnyWebhookController = asyncHandler(
       return res.status(400).send("Malformed payload");
     }
 
-    await svc.handleBunnyWebhook(parsed.data);
+    const configuredLibraryId = Number(
+      process.env.BUNNY_STREAM_LIBRARY_ID,
+    );
+
+    if (
+      !Number.isSafeInteger(configuredLibraryId) ||
+      configuredLibraryId <= 0
+    ) {
+      return res.status(500).send("Webhook library is not configured");
+    }
+
+    if (parsed.data.VideoLibraryId !== configuredLibraryId) {
+      return res.status(401).send("Invalid library");
+    }
+
+    await svc.handleBunnyWebhook({
+      ...parsed.data,
+      VideoLibraryId: configuredLibraryId,
+    });
     res.status(200).send("OK");
   },
 );

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ResourceType } from "@prisma/client";
 import { zJsonArray } from "@/utils/zodHelpers";
 
-export const ResourceTypeEnum = z.nativeEnum(ResourceType);
+export const ResourceTypeEnum = z.enum(ResourceType);
 const FILE_RESOURCE_TYPES = ["PDF", "EXCEL", "WORD", "TEMPLATE"] as const;
 export const fileResourceTypeEnum = z.enum(FILE_RESOURCE_TYPES);
 
@@ -53,7 +53,7 @@ export type TopicResourceCreateEntry = z.infer<typeof topicResourceCreateEntrySc
 export const topicResourceUpdateEntrySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("UPDATE"),
-    id: z.string().uuid("Invalid Resource ID"),
+    id: z.uuid("Invalid Resource ID"),
     title: z.string().min(1).max(200).trim().optional(),
   }),
   z.object({

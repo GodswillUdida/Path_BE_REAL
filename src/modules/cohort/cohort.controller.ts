@@ -196,8 +196,8 @@ export const completeMember = asyncHandler(async (req: Request, res: Response) =
 export const assignInstructor = asyncHandler(async (req: Request, res: Response) => {
   const actor = requireActor(req);
   const { userId } = assignInstructorSchema.parse(req.body);
-  const data = await svc.assignInstructorService(actor, req.params.id as string, userId);
-  res.status(201).json({ success: true, data });
+  const result = await svc.addInstructorService(actor, req.params.id as string, userId);
+  res.status(201).json({ success: true, data: result });
 });
 
 export const removeInstructor = asyncHandler(async (req: Request, res: Response) => {

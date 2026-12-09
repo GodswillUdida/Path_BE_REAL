@@ -12,8 +12,9 @@ import {
   PaginatedResponse,
 } from "./intake.types";
 
-type Tx = Prisma.TransactionClient;
 import { badRequest } from "@/utils/errors";
+
+type Tx = Prisma.TransactionClient;
 type Db = PrismaClient | Tx;
 
 export async function validateApplicantSelection(

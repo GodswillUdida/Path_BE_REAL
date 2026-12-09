@@ -12,8 +12,6 @@ export interface CreateApplicantInput {
   programId: string;
   learningMode: LearningMode;
   level?: string;
-  programId?: string;
-  learningMode?: import("@prisma/client").LearningMode;
   careerChallenges?: string;
   referredBy?: string;
   documents?: string[];
@@ -40,6 +38,8 @@ export interface UpdateApplicantInput {
   address?: string;
   lectureCenter?: string;
   previousCenter?: string;
+  programId?: string;
+  learningMode?: LearningMode;
   level?: string;
   careerChallenges?: string;
   referredBy?: string;
@@ -79,7 +79,12 @@ export interface ApplicantResponse {
   program: { id: string; title: string; slug: string } | null;
   createdAt: Date;
   updatedAt: Date;
-  papers: Array<{ id: string; paperName: string }>;
+  papers: Array<{
+    id: string;
+    paperName: string;
+    courseId: string | null;
+    course: { id: string; title: string; code: string } | null;
+  }>;
   employment?: {
     id: string;
     placeOfWork: string | null;

@@ -11,7 +11,7 @@ import { roleGuard } from "@/middleware/roleGuard";
 const r = Router();
 
 r.post("/issue", authGuard, roleGuard("superadmin", "admin"), issueCertificateController);
-r.get("/verify/:verification", authGuard, verifyCertificateController);
+r.get("/verify/:verification", verifyCertificateController);
 r.get("/:enrollmentId", authGuard, getCertificateController);
 r.get("/", authGuard, getuserCertificates);
 

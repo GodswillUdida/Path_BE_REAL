@@ -3,8 +3,11 @@ import prisma from "@/lib/prisma";
 
 export const CertificateRepo = {
     findByEnrollment(enrollmentId: string) {
-        return prisma.certificate.findUnique({
+        // An enrollment may have certificates for multiple learning attempts.
+        // Preserve the legacy enrollment-level contract by returning the latest.
+        return prisma.certificate.findFirst({
             where: { enrollmentId },
+            orderBy: { issuedAt: "desc" },
         });
     },
 

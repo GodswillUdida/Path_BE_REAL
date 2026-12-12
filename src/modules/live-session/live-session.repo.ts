@@ -50,10 +50,39 @@ export async function createSession(
   });
 }
 
-export async function findById(db: Db, id: string, withSecrets = false) {
+type LiveSessionList = Prisma.LiveSessionGetPayload<{
+  select: typeof liveSessionListSelect;
+}>;
+
+type LiveSessionJoin = Prisma.LiveSessionGetPayload<{
+  select: typeof liveSessionJoinSelect;
+}>;
+
+export function findById(
+  db: Db,
+  id: string,
+  withSecrets: true,
+): Promise<LiveSessionJoin | null>;
+export function findById(
+  db: Db,
+  id: string,
+  withSecrets?: false,
+): Promise<LiveSessionList | null>;
+export async function findById(
+  db: Db,
+  id: string,
+  withSecrets = false,
+): Promise<LiveSessionJoin | LiveSessionList | null> {
+  if (withSecrets) {
+    return db.liveSession.findUnique({
+      where: { id },
+      select: liveSessionJoinSelect,
+    });
+  }
+
   return db.liveSession.findUnique({
     where: { id },
-    select: withSecrets ? liveSessionJoinSelect : liveSessionListSelect,
+    select: liveSessionListSelect,
   });
 }
 

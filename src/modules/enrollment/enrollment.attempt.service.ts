@@ -263,7 +263,7 @@ export async function backfillLegacyAttempts(batchSize = 100): Promise<{
       where: {
         OR: [
           { progressRecords: { some: {} } },
-          { certificate: { isNot: null } },
+          { certificate: { some: {} } },
         ],
       },
       select: {

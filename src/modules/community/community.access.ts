@@ -68,7 +68,7 @@ export function evaluateMembership(
       allowed: true,
       canPost: true,
       canModerate: true,
-      canManage: manage || action === "MANAGE",
+      canManage: manage,
       readOnly: false,
     };
   }

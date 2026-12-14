@@ -56,10 +56,10 @@ export type ModuleWithTopics = Prisma.ModuleGetPayload<{
 
 export async function findCourseForModuleWrite(
   courseId: string,
-): Promise<{ id: string; instructorId: string | null } | null> {
+): Promise<{ id: string; slug: string; instructorId: string | null } | null> {
   return prisma.course.findUnique({
     where: { id: courseId, deletedAt: null },
-    select: { id: true, instructorId: true },
+    select: { id: true, slug: true, instructorId: true },
   });
 }
 

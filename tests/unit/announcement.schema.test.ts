@@ -6,7 +6,7 @@ describe("createAnnouncementSchema", () => {
     title: "Hello",
     body: "World body content",
     audience: "TARGETED" as const,
-    cohortIds: ["11111111-1111-1111-1111-111111111111"],
+    cohortIds: ["11111111-1111-4111-8111-111111111111"],
   };
 
   it("accepts valid targeted create without email", () => {

@@ -55,25 +55,14 @@ export const resendPendingRegistrationController = asyncHandler(
   async (req: Request, res: Response) => {
     const input = resendSchema.parse(req.body);
 
-    const result = await resendPendingRegistration(
-      prisma,
-      input.pendingId,
-    );
+    // Keep the response identical for valid, unknown, expired and closed IDs.
+    // The client should use its local cooldown rather than infer registration state.
+    await resendPendingRegistration(prisma, input.pendingId);
 
-    // Keep the response generic for unknown, expired and closed IDs.
-    if (!result) {
-      res.status(202).json({
-        success: true,
-        message:
-          "If the registration is still active, a verification code will be sent when eligible.",
-      });
-      return;
-    }
-
-    res.status(200).json({
+    res.status(202).json({
       success: true,
-      message: "A new verification code has been sent.",
-      data: result,
+      message:
+        "If the registration is still active, a verification code will be sent when eligible.",
     });
   },
 );

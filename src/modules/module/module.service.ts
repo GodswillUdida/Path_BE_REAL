@@ -11,6 +11,7 @@ import { withMetrics } from "../../utils/observability";
 
 import * as repo from "./module.repo";
 import * as cache from "./module.cache";
+import * as courseCache from "../course/course.cache";
 
 import type { CreateModuleInput, ListModulesQuery, UpdateModuleInput } from "./module.schema";
 import type { ModuleWithTopics } from "./module.repo";
@@ -36,6 +37,20 @@ export type DeleteModuleParams = {
   id: string;
   actor: ModuleActor;
 };
+
+/**
+ * Course detail embeds its module/topic outline, so curriculum writes must
+ * invalidate both the per-course module list and the parent course detail.
+ */
+async function invalidateModuleAndCourseCaches(course: {
+  id: string;
+  slug: string;
+}): Promise<void> {
+  await Promise.all([
+    cache.invalidateModuleList(course.id),
+    courseCache.invalidateCourse(course.id, course.slug),
+  ]);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AUTHORIZATION
@@ -83,7 +98,7 @@ export async function createModule(params: CreateModuleParams): Promise<ModuleWi
       return repo.insertModule({ ...data, courseId }, slug, position, tx);
     });
 
-    await cache.invalidateModuleList(courseId);
+    await invalidateModuleAndCourseCaches(course);
     return created;
   });
 }
@@ -130,7 +145,7 @@ export async function updateModule(params: UpdateModuleParams): Promise<ModuleWi
     }
 
     const updated = await repo.updateModuleById(id, { ...data, ...(slug && { slug }) });
-    await cache.invalidateModuleList(existing.courseId);
+    await invalidateModuleAndCourseCaches(course);
     return updated;
   });
 }
@@ -151,7 +166,7 @@ export async function deleteModule(params: DeleteModuleParams): Promise<void> {
     enforceCourseWriteAccess(actor, course);
 
     await repo.softDeleteModule(id);
-    await cache.invalidateModuleList(existing.courseId);
+    await invalidateModuleAndCourseCaches(course);
   });
 }
 

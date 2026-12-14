@@ -100,6 +100,7 @@ export interface ResolvedResourceRecord {
 export async function findModuleForTopicWrite(moduleId: string): Promise<{
   id: string;
   courseId: string;
+  courseSlug: string;
   instructorId: string | null;
 } | null> {
   const mod = await prisma.module.findUnique({
@@ -107,13 +108,20 @@ export async function findModuleForTopicWrite(moduleId: string): Promise<{
     select: {
       id: true,
       courseId: true,
-      course: { select: { instructorId: true, deletedAt: true } },
+      course: {
+        select: {
+          slug: true,
+          instructorId: true,
+          deletedAt: true,
+        },
+      },
     },
   });
   if (!mod || mod.course.deletedAt) return null;
   return {
     id: mod.id,
     courseId: mod.courseId,
+    courseSlug: mod.course.slug,
     instructorId: mod.course.instructorId,
   };
 }

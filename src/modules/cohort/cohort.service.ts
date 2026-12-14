@@ -116,20 +116,47 @@ export async function createCohortService(actor: Actor, input: CreateCohortInput
 }
 
 export async function updateCohortService(actor: Actor, id: string, input: UpdateCohortInput) {
-  const existing = await repo.findCohortRow(prisma, id);
-  if (!existing || existing.deletedAt) throw notFound("Cohort not found");
-  if (existing.status === "ARCHIVED" || existing.status === "CANCELLED") {
-    throw badRequest("Cannot edit an archived or cancelled cohort", { code: "COHORT_IMMUTABLE" });
-  }
-  if (input.learningMode && input.learningMode !== existing.learningMode) {
-    if (existing.status !== "DRAFT" || await repo.hasCohortActivity(prisma, id)) {
-      throw conflict("Learning mode cannot change after a cohort has been opened or used", { code: "COHORT_MODE_IMMUTABLE" });
-    }
-  }
-  if (input.slug && (await repo.slugExists(prisma, input.slug, id))) {
-    throw conflict("A cohort with this slug already exists", { code: "SLUG_TAKEN" });
-  }
   return withTransaction(async (tx) => {
+    // Serialize updates that affect cohort identity, delivery mode and capacity.
+    await repo.lockCohort(tx, id);
+
+    const existing = await repo.findCohortRow(tx, id);
+    if (!existing || existing.deletedAt) throw notFound("Cohort not found");
+    if (existing.status === "ARCHIVED" || existing.status === "CANCELLED") {
+      throw badRequest("Cannot edit an archived or cancelled cohort", { code: "COHORT_IMMUTABLE" });
+    }
+
+    const startsAt = input.startsAt !== undefined ? input.startsAt : existing.startsAt;
+    const endsAt = input.endsAt !== undefined ? input.endsAt : existing.endsAt;
+    if (startsAt && endsAt && endsAt < startsAt) {
+      throw badRequest("endsAt must be on or after startsAt", {
+        code: "INVALID_COHORT_DATE_RANGE",
+      });
+    }
+
+    if (input.learningMode !== undefined && input.learningMode !== existing.learningMode) {
+      if (existing.status !== "DRAFT" || await repo.hasCohortActivity(tx, id)) {
+        throw conflict("Learning mode cannot change after a cohort has been opened or used", {
+          code: "COHORT_MODE_IMMUTABLE",
+        });
+      }
+    }
+
+    if (input.slug && await repo.slugExists(tx, input.slug, id)) {
+      throw conflict("A cohort with this slug already exists", { code: "SLUG_TAKEN" });
+    }
+
+    if (input.capacity !== undefined && input.capacity !== null) {
+      const seatsInUse = await repo.countSeatsInUse(tx, id);
+      if (input.capacity < seatsInUse) {
+        throw conflict("Capacity cannot be lower than occupied seats and active holds", {
+          code: "CAPACITY_BELOW_USAGE",
+          capacity: input.capacity,
+          seatsInUse,
+        });
+      }
+    }
+
     const cohort = await repo.updateCohort(tx, id, {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.slug !== undefined ? { slug: input.slug } : {}),
@@ -140,6 +167,7 @@ export async function updateCohortService(actor: Actor, id: string, input: Updat
       ...(input.endsAt !== undefined ? { endsAt: input.endsAt } : {}),
       ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
     });
+
     await repo.writeAudit(tx, {
       adminId: actor.id,
       action: "COHORT_UPDATED",
@@ -147,6 +175,7 @@ export async function updateCohortService(actor: Actor, id: string, input: Updat
       targetId: id,
       metadata: { fields: Object.keys(input) },
     });
+
     return cohort;
   });
 }

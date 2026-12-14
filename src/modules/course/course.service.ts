@@ -102,7 +102,7 @@ type StatusTransitionParams = {
  * domains coherent after a course mutation; Redis remains best-effort.
  */
 async function invalidateCourseAndProgramCaches(
-  course: CourseDetail,
+  course: repo.CourseCacheIdentity | CourseDetail,
 ): Promise<void> {
   await Promise.all([
     cache.invalidateCourse(course.id, course.slug),
@@ -584,7 +584,7 @@ export async function deleteCourse({
   actorRole,
 }: DeleteCourseParams): Promise<void> {
   return withMetrics("course.delete", async () => {
-    const existing = await repo.findCourseExists(id);
+    const existing = await repo.findCourseForCacheInvalidation(id);
     if (!existing) throw notFound("Course not found");
 
     await assertCanManageCourse(id, actorId, actorRole, "delete");

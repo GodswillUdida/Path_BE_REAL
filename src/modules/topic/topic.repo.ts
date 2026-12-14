@@ -551,6 +551,13 @@ export async function findResourceForWorker(id: string): Promise<{
   storageKey: string | null;
   status: ResourceStatus;
   topicId: string;
+  topic: {
+    moduleId: string;
+    module: {
+      courseId: string;
+      course: { slug: string };
+    };
+  };
 } | null> {
   return prisma.topicResource.findFirst({
     where: { id, topic: { deletedAt: null } },
@@ -560,6 +567,17 @@ export async function findResourceForWorker(id: string): Promise<{
       storageKey: true,
       status: true,
       topicId: true,
+      topic: {
+        select: {
+          moduleId: true,
+          module: {
+            select: {
+              courseId: true,
+              course: { select: { slug: true } },
+            },
+          },
+        },
+      },
     },
   });
 }

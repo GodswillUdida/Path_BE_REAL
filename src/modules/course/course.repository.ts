@@ -245,6 +245,33 @@ export async function findCourseOwnership(
   });
 }
 
+/**
+ * Minimal course identity required to invalidate all denormalized public
+ * read models after a soft delete. Avoid loading the full curriculum.
+ */
+export type CourseCacheIdentity = {
+  id: string;
+  slug: string;
+  programs: Array<{ program: { id: string; slug: string } }>;
+};
+
+export async function findCourseForCacheInvalidation(
+  id: string,
+): Promise<CourseCacheIdentity | null> {
+  return prisma.course.findUnique({
+    where: { id, deletedAt: null },
+    select: {
+      id: true,
+      slug: true,
+      programs: {
+        select: {
+          program: { select: { id: true, slug: true } },
+        },
+      },
+    },
+  });
+}
+
 export async function findCourseExists(
   id: string,
 ): Promise<{ id: string; slug: string; thumbnail: string | null; code: string } | null> {

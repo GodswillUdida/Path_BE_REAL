@@ -169,11 +169,12 @@ describe("LearningAttempt official lifecycle (DB)", () => {
 
   it("cohort activation creates attempts for members with enrollments", async () => {
     const { user, course, cohort, admin } = await seedBase();
+    await testPrisma.studentProfile.create({ data: { userId: user.id, status: "ACTIVE" } });
     await testPrisma.cohortMember.create({
       data: {
         userId: user.id,
         status: "ACTIVE",
-        source: "PURCHASE",
+        source: "ADMIN",
         expiresAt: cohort.endsAt,
         cohortId: cohort.id,
       },
@@ -243,15 +244,17 @@ describe("LearningAttempt official lifecycle (DB)", () => {
   });
 
   it("ambiguous attempts require explicit attemptId", async () => {
-    const { user, course, cohort } = await seedBase();
+    const { user, course, cohort, admin } = await seedBase();
     const enrollment = await testPrisma.enrollment.create({
       data: {
         userId: user.id,
         courseId: course.id,
-        source: "COHORT_SEAT",
+        source: "ADMIN_GRANT",
+        grantedById: admin.id,
+        grantReason: "ambiguous attempt test",
         status: "ACTIVE",
         startedAt: new Date(),
-        expiresAt: new Date(Date.now() + 30 * 86_400_000),
+        expiresAt: null,
       },
     });
     await testPrisma.learningAttempt.create({

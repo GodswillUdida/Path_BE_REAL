@@ -20,7 +20,7 @@ import prisma from "@/lib/prisma";
 
 const verifySchema = z.object({
   pendingId: z.string().uuid(),
-  code: z.string().regex(/^\\d{6}$/, "Code must be 6 digits"),
+  code: z.string().regex(/^\d{6}$/, "Code must be 6 digits"),
 });
 
 const resendSchema = z.object({

@@ -122,6 +122,7 @@ export async function findCohortRow(
   id: string;
   status: CohortStatus;
   learningMode: import("@prisma/client").LearningMode;
+  startsAt: Date | null;
   endsAt: Date | null;
   capacity: number | null;
   deletedAt: Date | null;
@@ -129,7 +130,7 @@ export async function findCohortRow(
 } | null> {
   return db.cohort.findUnique({
     where: { id },
-    select: { id: true, status: true, learningMode: true, endsAt: true, capacity: true, deletedAt: true, name: true },
+    select: { id: true, status: true, learningMode: true, startsAt: true, endsAt: true, capacity: true, deletedAt: true, name: true },
   });
 }
 

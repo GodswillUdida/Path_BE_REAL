@@ -491,6 +491,14 @@ export async function updateOfferService(
     if (!offer || offer.cohort.deletedAt) {
       throw notFound("Offer not found");
     }
+    const opensAt = input.opensAt !== undefined ? input.opensAt : offer.opensAt;
+    const closesAt = input.closesAt !== undefined ? input.closesAt : offer.closesAt;
+    if (opensAt && closesAt && closesAt < opensAt) {
+      throw badRequest("closesAt must be on or after opensAt", {
+        code: "INVALID_OFFER_DATE_RANGE",
+      });
+    }
+
     const hasPaidPurchases =
       (await repo.countPaidOrderItemsForOffer(tx, offerId)) > 0;
     if (hasPaidPurchases) {

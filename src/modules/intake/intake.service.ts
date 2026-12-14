@@ -337,7 +337,9 @@ export const updateApplicantStatusService = async (
     });
   }
 
-  await updateApplicantStatus(prisma, id, newStatus);
+  await prisma.$transaction((tx) =>
+    updateApplicantStatus(tx, id, newStatus, _adminId),
+  );
 
   const updated = await getApplicantById(prisma, id);
 

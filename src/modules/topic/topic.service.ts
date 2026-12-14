@@ -49,6 +49,8 @@ import {
   invalidateTopicList,
   setCachedTopicList,
 } from "./topic.cache";
+import * as moduleCache from "../module/module.cache";
+import * as courseCache from "../course/course.cache";
 import { getBunnyConfig } from "@/config/bunny.config";
 import prisma from "@/lib/prisma";
 import { requireTopicCourseAccess } from "./topic.access";
@@ -263,6 +265,31 @@ async function safeDeleteStorageKeys(keys: string[]): Promise<void> {
   );
 }
 
+/**
+ * Topic rows are denormalized into both module lists and course detail
+ * responses. Invalidate those parent read models after topic/video changes.
+ * The follow-up lookup is best-effort: a cache maintenance failure must not
+ * turn a committed curriculum write into an HTTP failure.
+ */
+async function invalidateTopicAndParentCaches(moduleId: string): Promise<void> {
+  await invalidateTopicList(moduleId);
+
+  try {
+    const module = await repo.findModuleForTopicWrite(moduleId);
+    if (!module) return;
+
+    await Promise.all([
+      moduleCache.invalidateModuleList(module.courseId),
+      courseCache.invalidateCourse(module.courseId, module.courseSlug),
+    ]);
+  } catch (error) {
+    logger.warn("topic.cache.parent-invalidation.failed", {
+      moduleId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CREATE
 // ─────────────────────────────────────────────────────────────────────────────
@@ -332,7 +359,7 @@ export const createTopic = async (
         topicId,
       );
 
-      await invalidateTopicList(moduleId);
+      await invalidateTopicAndParentCaches(moduleId);
 
       await enqueueVideoProcessing({
         topicId: topic.id,
@@ -432,7 +459,7 @@ export const updateTopic = async (
         }
       }
 
-      await invalidateTopicList(result.moduleId);
+      await invalidateTopicAndParentCaches(result.moduleId);
     } catch (error: unknown) {
       await cleanupTempFiles(newResourceFiles);
       throw error;
@@ -455,7 +482,7 @@ export const deleteTopic = async (id: string, actor: TopicActor): Promise<boolea
     const { storageKeys } = await repo.softDeleteTopic(id);
 
     await safeDeleteStorageKeys(storageKeys);
-    await invalidateTopicList(existing.moduleId);
+    await invalidateTopicAndParentCaches(existing.moduleId);
 
     return true;
   });
@@ -595,7 +622,7 @@ export const handleBunnyWebhook = async (payload: {
 
   if (bunnyStatus === 3 || bunnyStatus === 4) {
     await markReadyAndFetchMetadata(asset.topicId, videoGuid);
-    await invalidateTopicList(moduleId);
+    await invalidateTopicAndParentCaches(moduleId);
     return;
   }
 
@@ -606,5 +633,5 @@ export const handleBunnyWebhook = async (payload: {
   }
 
   await repo.updateVideoAssetStatusByTopicId(asset.topicId, newStatus);
-  await invalidateTopicList(moduleId);
+  await invalidateTopicAndParentCaches(moduleId);
 };

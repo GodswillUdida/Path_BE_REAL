@@ -107,9 +107,10 @@ export async function createProgram({
       slug,
     );
 
-    await cache.setCachedProgram(program);
-
+    // Invalidate first, then warm the cache. Reversing this order leaves
+    // the newly populated detail entry deleted immediately after creation.
     await cache.invalidateProgram(program.id, undefined, program.slug);
+    await cache.setCachedProgram(program);
 
     logger.info("program.created", {
       programId: program.id,

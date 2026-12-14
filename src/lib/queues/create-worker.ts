@@ -50,7 +50,9 @@ export function createWorker<
       attempt: job?.attemptsMade,
       error: err.message,
       stack: err.stack,
-      payload: job?.data,
+      // Do not log job payloads: email, intake and payment jobs may carry
+      // personal data or security-sensitive material. Keep diagnostics
+      // limited to stable job metadata.
     });
   });
 

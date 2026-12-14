@@ -32,6 +32,7 @@ import { resolveApplicantPaperSelection } from "./intake.selection";
 import {
   badRequest,
   conflict,
+  forbidden,
   unauthorized,
 } from "@/utils/errors";
 
@@ -140,7 +141,7 @@ export const registerApplicantService = async (
   }
 
   if (!user.emailVerified) {
-    throw unauthorized(
+    throw forbidden(
       "Verify your email address before submitting an application",
     );
   }

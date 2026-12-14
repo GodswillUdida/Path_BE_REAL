@@ -1,10 +1,13 @@
-
 import { Router } from "express";
 
 import { authGuard } from "@/middleware/authGuard";
 import { optionalAuth } from "@/middleware/optionalAuth";
 import { roleGuard } from "@/middleware/roleGuard";
-import { intakeRegisterLimiter } from "@/middleware/Ratelimiter.middleware";
+import {
+  intakeRegisterLimiter,
+  intakeVerifyLimiter,
+  intakeResendLimiter,
+} from "@/middleware/Ratelimiter.middleware";
 import prisma from "@/lib/prisma";
 
 import { createIntakeControllers } from "./intake.controller";
@@ -34,26 +37,16 @@ router.post(
   registerApplicantController,
 );
 
+// Verification endpoints are intentionally public, but independently rate-limited.
 router.post(
   "/verify-registration",
+  intakeVerifyLimiter,
   verifyPendingRegistrationController,
 );
 
 router.post(
   "/resend-registration-code",
-  resendPendingRegistrationController,
-);
-
-// Pending application email verification.
-router.post(
-  "/verify-registration",
-  intakeRegisterLimiter,
-  verifyPendingRegistrationController,
-);
-
-router.post(
-  "/resend-registration-code",
-  intakeRegisterLimiter,
+  intakeResendLimiter,
   resendPendingRegistrationController,
 );
 

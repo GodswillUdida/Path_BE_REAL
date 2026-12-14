@@ -263,7 +263,7 @@ export async function backfillLegacyAttempts(batchSize = 100): Promise<{
       where: {
         OR: [
           { progressRecords: { some: {} } },
-          { certificate: { isNot: null } },
+          { certificate: { some: {} } },
         ],
       },
       select: {
@@ -291,14 +291,19 @@ export async function backfillLegacyAttempts(batchSize = 100): Promise<{
           });
           progressLinked += r.count;
         }
+for (const certificate of e.certificate) {
+  if (certificate.attemptId) continue;
 
-        if (e.certificate && !e.certificate.attemptId) {
-          await tx.certificate.update({
-            where: { id: e.certificate.id },
-            data: { attemptId },
-          });
-          certificatesLinked++;
-        }
+  await tx.certificate.updateMany({
+    where: {
+      id: certificate.id,
+      attemptId: null,
+    },
+    data: { attemptId },
+  });
+
+  certificatesLinked++;
+}
       });
       enrollmentsProcessed++;
       cursor = e.id;

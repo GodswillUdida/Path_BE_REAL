@@ -2,11 +2,12 @@
 import prisma from "@/lib/prisma";
 
 export const CertificateRepo = {
-    findByEnrollment(enrollmentId: string) {
-        return prisma.certificate.findUnique({
-            where: { enrollmentId },
-        });
-    },
+findByEnrollment(enrollmentId: string) {
+  return prisma.certificate.findFirst({
+    where: { enrollmentId },
+    // orderBy: { createdAt: "desc" },
+  });
+},
 
     findByVerification(verification: string) {
         return prisma.certificate.findUnique({

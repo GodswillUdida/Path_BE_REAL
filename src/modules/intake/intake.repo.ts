@@ -1,3 +1,4 @@
+
 import {
   PrismaClient,
   ApplicantStatus,
@@ -5,6 +6,7 @@ import {
   StudentStatus,
   type Prisma,
 } from "@prisma/client";
+
 import {
   CreateApplicantInput,
   UpdateApplicantInput,
@@ -12,7 +14,174 @@ import {
   PaginatedResponse,
 } from "./intake.types";
 
+import { badRequest } from "@/utils/errors";
+
 type Tx = Prisma.TransactionClient;
+type Db = PrismaClient | Tx;
+
+type ApplicantSelectionInput = Pick<
+  CreateApplicantInput,
+  "programId" | "learningMode" | "papers" | "cohortOfferId"
+>;
+
+type PaperSelection = {
+  courseId: string;
+  paperName: string;
+};
+
+/**
+ * Resolves and validates the programme/course/cohort selection.
+ *
+ * Returns course snapshots in the same order as the submitted course IDs.
+ * This function can run against either PrismaClient or a transaction client.
+ */
+async function resolveApplicantSelection(
+  db: Db,
+  input: ApplicantSelectionInput,
+): Promise<PaperSelection[]> {
+  const program = await db.program.findFirst({
+    where: {
+      id: input.programId,
+      status: "PUBLISHED",
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!program) {
+    throw badRequest("Select an available published programme", {
+      code: "PROGRAM_UNAVAILABLE",
+    });
+  }
+
+  const courseIds = input.papers ?? [];
+  const uniqueCourseIds = [...new Set(courseIds)];
+
+  if (uniqueCourseIds.length !== courseIds.length) {
+    throw badRequest("Duplicate courses are not allowed", {
+      code: "DUPLICATE_COURSES",
+    });
+  }
+
+  const courses = await db.course.findMany({
+    where: {
+      id: { in: uniqueCourseIds },
+      status: "PUBLISHED",
+      deletedAt: null,
+      programs: {
+        some: { programId: input.programId },
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+    },
+  });
+
+  if (courses.length !== uniqueCourseIds.length) {
+    throw badRequest(
+      "Select courses that belong to the chosen published programme",
+      { code: "INVALID_PROGRAM_COURSES" },
+    );
+  }
+
+  const coursesById = new Map(
+    courses.map((course) => [course.id, course]),
+  );
+
+  const paperSelections = uniqueCourseIds.map((courseId) => {
+    const course = coursesById.get(courseId);
+
+    if (!course) {
+      throw badRequest("One or more selected courses are unavailable", {
+        code: "INVALID_PROGRAM_COURSES",
+      });
+    }
+
+    return {
+      courseId: course.id,
+      paperName: course.title,
+    };
+  });
+
+  if (input.cohortOfferId) {
+    const offer = await db.cohortOffer.findFirst({
+      where: {
+        id: input.cohortOfferId,
+        isActive: true,
+        cohort: {
+          deletedAt: null,
+          status: { in: ["UPCOMING", "ACTIVE"] },
+        },
+      },
+      select: {
+        opensAt: true,
+        closesAt: true,
+        includesCourseAccess: true,
+        cohort: {
+          select: {
+            learningMode: true,
+            courses: {
+              select: { courseId: true },
+            },
+          },
+        },
+      },
+    });
+
+    const now = new Date();
+
+    if (
+      !offer ||
+      (offer.opensAt !== null && offer.opensAt > now) ||
+      (offer.closesAt !== null && offer.closesAt <= now)
+    ) {
+      throw badRequest("The selected cohort offer is no longer available", {
+        code: "COHORT_OFFER_UNAVAILABLE",
+      });
+    }
+
+    if (offer.cohort.learningMode !== input.learningMode) {
+      throw badRequest(
+        "The selected cohort does not support this learning mode",
+        { code: "COHORT_MODE_MISMATCH" },
+      );
+    }
+
+    if (offer.includesCourseAccess) {
+      const cohortCourseIds = new Set(
+        offer.cohort.courses.map((course) => course.courseId),
+      );
+
+      const allCoursesBelongToCohort = uniqueCourseIds.every((courseId) =>
+        cohortCourseIds.has(courseId),
+      );
+
+      if (!allCoursesBelongToCohort) {
+        throw badRequest(
+          "The selected courses must be assigned to the chosen cohort offer",
+          { code: "COHORT_COURSES_MISMATCH" },
+        );
+      }
+    }
+  }
+
+  return paperSelections;
+}
+
+/**
+ * Backwards-compatible validation entry point.
+ *
+ * Prefer resolving selections inside the transaction that creates or updates
+ * the applicant. This method is useful for early validation before creating
+ * a pending registration.
+ */
+export async function validateApplicantSelection(
+  db: Db,
+  input: ApplicantSelectionInput,
+): Promise<void> {
+  await resolveApplicantSelection(db, input);
+}
 
 const applicantDetailSelect = {
   id: true,
@@ -30,7 +199,14 @@ const applicantDetailSelect = {
   status: true,
   userId: true,
   programId: true,
-  program: { select: { id: true, title: true, slug: true } },
+  learningMode: true,
+  program: {
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+    },
+  },
   cohortOfferId: true,
   approvedAt: true,
   autoApproved: true,
@@ -41,11 +217,21 @@ const applicantDetailSelect = {
       id: true,
       paperName: true,
       courseId: true,
-      course: { select: { id: true, title: true, code: true } },
+      course: {
+        select: {
+          id: true,
+          title: true,
+          code: true,
+        },
+      },
     },
   },
   employment: {
-    select: { id: true, placeOfWork: true, position: true },
+    select: {
+      id: true,
+      placeOfWork: true,
+      position: true,
+    },
   },
   sponsor: {
     select: {
@@ -72,31 +258,46 @@ export type ApplicantDetail = Prisma.ApplicantGetPayload<{
 }>;
 
 /**
- * Applicant (PENDING) + StudentProfile for an application account.
- * Runs inside the caller's transaction so account + Applicant + StudentProfile
- * are committed atomically. Email verification may be deferred.
- * New profiles start ACTIVE. Existing profile status and registration source
- * are preserved: applying never reactivates SUSPENDED, ALUMNI or WITHDRAWN
- * students. Never creates CohortMember or Enrollment.
+ * Creates an Applicant and links an ACTIVE StudentProfile.
+ *
+ * Must run inside the caller's transaction. The caller is responsible for
+ * creating the verified User and credentials in that same transaction.
+ *
+ * Existing StudentProfile status and registration provenance are preserved.
+ * This operation never creates CohortMember or Enrollment records.
  */
 export async function insertApplicantWithProfile(
   tx: Tx,
   data: CreateApplicantInput,
   userId: string,
-  paperSelections: Array<{ courseId: string; paperName: string }>,
+  // Retained temporarily for compatibility with existing callers.
+  // Selection snapshots are deliberately resolved again inside this
+  // transaction so stale pre-transaction data cannot be trusted.
+  _paperSelections?: PaperSelection[],
 ): Promise<ApplicantDetail> {
   const existingProfile = await tx.studentProfile.findUnique({
     where: { userId },
-    select: { id: true, applicantId: true },
+    select: {
+      id: true,
+      applicantId: true,
+    },
   });
 
+  // Make retries idempotent when this user already has an application.
   if (existingProfile?.applicantId) {
     const existingApplicant = await tx.applicant.findUnique({
       where: { id: existingProfile.applicantId },
       select: applicantDetailSelect,
     });
-    if (existingApplicant) return existingApplicant;
+
+    if (existingApplicant) {
+      return existingApplicant;
+    }
   }
+
+  // Revalidate and resolve inside the transaction. This is especially
+  // important when finalizing a pending email registration.
+  const paperSelections = await resolveApplicantSelection(tx, data);
 
   const applicant = await tx.applicant.create({
     data: {
@@ -108,6 +309,7 @@ export async function insertApplicantWithProfile(
       previousCenter: data.previousCenter || null,
       isNewStudent: data.isNewStudent,
       programId: data.programId,
+      learningMode: data.learningMode,
       level: data.level || null,
       careerChallenges: data.careerChallenges || null,
       referredBy: data.referredBy || null,
@@ -151,23 +353,42 @@ export async function insertApplicantWithProfile(
       registrationSource: StudentRegistrationSource.APPLICATION,
       status: StudentStatus.ACTIVE,
     },
-    // Do not rewrite the standing or original registration provenance of an
-    // existing profile. In particular, application submission is not a
-    // reactivation operation.
+    // Never reactivate an existing profile or rewrite its original
+    // registration provenance when an application is submitted.
     update: {
       applicantId: applicant.id,
     },
   });
 
-  const full = await tx.applicant.findUnique({
+  const fullApplicant = await tx.applicant.findUnique({
     where: { id: applicant.id },
     select: applicantDetailSelect,
   });
-  if (!full) throw new Error("APPLICANT_CREATE_FAILED");
-  return full;
+
+  if (!fullApplicant) {
+    throw new Error("APPLICANT_CREATE_FAILED");
+  }
+
+  return fullApplicant;
 }
 
-export async function getApplicantById(prisma: PrismaClient, id: string) {
+/**
+ * Convenience wrapper for callers that do not already own a transaction.
+ */
+export async function createApplicantWithProfile(
+  prisma: PrismaClient,
+  data: CreateApplicantInput,
+  userId: string,
+): Promise<ApplicantDetail> {
+  return prisma.$transaction((tx) =>
+    insertApplicantWithProfile(tx, data, userId),
+  );
+}
+
+export async function getApplicantById(
+  prisma: PrismaClient,
+  id: string,
+) {
   return prisma.applicant.findUnique({
     where: { id },
     select: applicantDetailSelect,
@@ -182,7 +403,8 @@ export async function existsByEmail(
     where: { email },
     select: { id: true },
   });
-  return !!result;
+
+  return result !== null;
 }
 
 export async function findApplicantByEmail(
@@ -197,22 +419,46 @@ export async function findApplicantByEmail(
 
 export async function listApplicants(
   prisma: PrismaClient,
-  query: ListApplicantsQuery & { page: number; limit: number },
+  query: ListApplicantsQuery & {
+    page: number;
+    limit: number;
+  },
 ): Promise<PaginatedResponse<ApplicantDetail>> {
   const skip = (query.page - 1) * query.limit;
   const where: Prisma.ApplicantWhereInput = {};
 
-  if (query.status) where.status = query.status;
+  if (query.status) {
+    where.status = query.status;
+  }
+
   if (query.search) {
     where.OR = [
-      { fullName: { contains: query.search, mode: "insensitive" } },
-      { email: { contains: query.search, mode: "insensitive" } },
-      { phone: { contains: query.search, mode: "insensitive" } },
+      {
+        fullName: {
+          contains: query.search,
+          mode: "insensitive",
+        },
+      },
+      {
+        email: {
+          contains: query.search,
+          mode: "insensitive",
+        },
+      },
+      {
+        phone: {
+          contains: query.search,
+          mode: "insensitive",
+        },
+      },
     ];
   }
 
   const orderBy: Prisma.ApplicantOrderByWithRelationInput = {};
-  if (query.sortBy) orderBy[query.sortBy] = query.sortOrder ?? "desc";
+
+  if (query.sortBy) {
+    orderBy[query.sortBy] = query.sortOrder ?? "desc";
+  }
 
   const [applicants, total] = await Promise.all([
     prisma.applicant.findMany({
@@ -236,63 +482,170 @@ export async function listApplicants(
   };
 }
 
+/**
+ * Updates an applicant and its related records.
+ *
+ * Must run inside the caller's transaction.
+ * Programme/course/cohort changes are validated before the update commits.
+ */
 export async function updateApplicant(
   tx: Tx,
   id: string,
   data: UpdateApplicantInput,
-  paperSelections?: Array<{ courseId: string; paperName: string }>,
+  // Retained temporarily for compatibility with existing callers.
+  // The repository resolves authoritative snapshots itself.
+  _paperSelections?: PaperSelection[],
 ) {
-    const { employment, sponsor, papers, programId, ...mainData } = data;
-    const applicant = await tx.applicant.update({
-      where: { id },
-      data: {
-        ...mainData,
-        ...(programId !== undefined ? { programId } : {}),
+  const {
+    employment,
+    sponsor,
+    papers,
+    programId,
+    ...mainData
+  } = data;
+
+  const current = await tx.applicant.findUnique({
+    where: { id },
+    select: {
+      programId: true,
+      learningMode: true,
+      cohortOfferId: true,
+      papers: {
+        select: {
+          courseId: true,
+        },
       },
+    },
+  });
+
+  if (!current) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
+    });
+  }
+
+  const effectiveProgramId = programId ?? current.programId;
+  const effectiveLearningMode = data.learningMode ?? current.learningMode;
+  const effectiveCohortOfferId =
+    data.cohortOfferId ?? current.cohortOfferId;
+
+  const programChanged =
+    programId !== undefined && programId !== current.programId;
+
+  if (programChanged && papers === undefined) {
+    throw badRequest(
+      "Reselect the courses when changing an applicant’s programme",
+      { code: "COURSES_REQUIRED_FOR_PROGRAM_CHANGE" },
+    );
+  }
+
+  const selectionChanged =
+    papers !== undefined ||
+    programChanged ||
+    (data.learningMode !== undefined &&
+      data.learningMode !== current.learningMode) ||
+    (data.cohortOfferId !== undefined &&
+      data.cohortOfferId !== current.cohortOfferId);
+
+  let resolvedPaperSelections: PaperSelection[] | undefined;
+
+  if (selectionChanged) {
+    if (!effectiveProgramId) {
+      throw badRequest(
+        "A programme is required when updating the applicant's selection",
+        { code: "PROGRAM_REQUIRED" },
+      );
+    }
+
+    const effectiveCourseIds =
+      papers ??
+      current.papers.map((paper) => {
+        if (!paper.courseId) {
+          throw badRequest(
+            "Reselect the courses because this application contains legacy course records",
+            { code: "COURSE_RESELECTION_REQUIRED" },
+          );
+        }
+
+        return paper.courseId;
+      });
+
+    resolvedPaperSelections = await resolveApplicantSelection(tx, {
+      programId: effectiveProgramId,
+      learningMode: effectiveLearningMode,
+      cohortOfferId: effectiveCohortOfferId ?? undefined,
+      papers: effectiveCourseIds,
+    });
+  }
+
+  const applicant = await tx.applicant.update({
+    where: { id },
+    data: {
+      ...mainData,
+      ...(programId !== undefined ? { programId } : {}),
+    },
+  });
+
+  if (employment !== undefined) {
+    const existingEmployment = await tx.employmentInfo.findUnique({
+      where: { applicantId: id },
     });
 
-    if (employment !== undefined) {
-      const existingEmployment = await tx.employmentInfo.findUnique({
-        where: { applicantId: id },
+    if (existingEmployment) {
+      await tx.employmentInfo.update({
+        where: { id: existingEmployment.id },
+        data: employment,
       });
-      if (existingEmployment) {
-        await tx.employmentInfo.update({
-          where: { id: existingEmployment.id },
-          data: employment,
-        });
-      } else if (Object.values(employment).some((v) => v !== undefined)) {
-        await tx.employmentInfo.create({
-          data: { applicantId: id, ...employment },
-        });
-      }
-    }
-
-    if (sponsor !== undefined) {
-      const existingSponsor = await tx.sponsorInfo.findUnique({
-        where: { applicantId: id },
+    } else if (
+      Object.values(employment).some((value) => value !== undefined)
+    ) {
+      await tx.employmentInfo.create({
+        data: {
+          applicantId: id,
+          ...employment,
+        },
       });
-      if (existingSponsor) {
-        await tx.sponsorInfo.update({
-          where: { id: existingSponsor.id },
-          data: sponsor,
-        });
-      } else if (Object.values(sponsor).some((v) => v !== undefined)) {
-        await tx.sponsorInfo.create({
-          data: { applicantId: id, ...sponsor },
-        });
-      }
     }
+  }
 
-    if (papers !== undefined && Array.isArray(papers)) {
-      await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
-      if (papers.length > 0) {
-        await tx.applicantPaper.createMany({
-          data: paperSelections!.map((paper) => ({ applicantId: id, ...paper })),
-        });
-      }
+  if (sponsor !== undefined) {
+    const existingSponsor = await tx.sponsorInfo.findUnique({
+      where: { applicantId: id },
+    });
+
+    if (existingSponsor) {
+      await tx.sponsorInfo.update({
+        where: { id: existingSponsor.id },
+        data: sponsor,
+      });
+    } else if (
+      Object.values(sponsor).some((value) => value !== undefined)
+    ) {
+      await tx.sponsorInfo.create({
+        data: {
+          applicantId: id,
+          ...sponsor,
+        },
+      });
     }
+  }
 
-    return applicant;
+  if (papers !== undefined) {
+    await tx.applicantPaper.deleteMany({
+      where: { applicantId: id },
+    });
+
+    if (resolvedPaperSelections && resolvedPaperSelections.length > 0) {
+      await tx.applicantPaper.createMany({
+        data: resolvedPaperSelections.map((paper) => ({
+          applicantId: id,
+          ...paper,
+        })),
+      });
+    }
+  }
+
+  return applicant;
 }
 
 export async function updateApplicantStatus(
@@ -301,17 +654,27 @@ export async function updateApplicantStatus(
   status: ApplicantStatus,
 ) {
   const data: Prisma.ApplicantUpdateInput = { status };
+
   if (status === ApplicantStatus.APPROVED) {
     data.approvedAt = new Date();
   }
+
   return prisma.applicant.update({
     where: { id },
     data,
-    select: { id: true, email: true, status: true, updatedAt: true },
+    select: {
+      id: true,
+      email: true,
+      status: true,
+      updatedAt: true,
+    },
   });
 }
 
-export async function deleteApplicant(prisma: PrismaClient, id: string) {
+export async function deleteApplicant(
+  prisma: PrismaClient,
+  id: string,
+) {
   return prisma.applicant.delete({
     where: { id },
     select: { id: true },
@@ -330,26 +693,47 @@ export async function findUserIdentityByEmail(
   email: string,
 ) {
   return prisma.user.findUnique({
-    where: { email, deletedAt: null },
+    where: {
+      email,
+      deletedAt: null,
+    },
     select: {
       id: true,
       email: true,
       emailVerified: true,
       name: true,
-      studentProfile: { select: { id: true, status: true, applicantId: true } },
+      studentProfile: {
+        select: {
+          id: true,
+          status: true,
+          applicantId: true,
+        },
+      },
     },
   });
 }
 
-export async function findUserIdentityById(prisma: PrismaClient, id: string) {
+export async function findUserIdentityById(
+  prisma: PrismaClient,
+  id: string,
+) {
   return prisma.user.findUnique({
-    where: { id, deletedAt: null },
+    where: {
+      id,
+      deletedAt: null,
+    },
     select: {
       id: true,
       email: true,
       emailVerified: true,
       name: true,
-      studentProfile: { select: { id: true, status: true, applicantId: true } },
+      studentProfile: {
+        select: {
+          id: true,
+          status: true,
+          applicantId: true,
+        },
+      },
     },
   });
 }

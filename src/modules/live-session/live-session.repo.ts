@@ -7,6 +7,14 @@ import {
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
+type LiveSessionList = Prisma.LiveSessionGetPayload<{
+  select: typeof liveSessionListSelect;
+}>;
+
+type LiveSessionJoin = Prisma.LiveSessionGetPayload<{
+  select: typeof liveSessionJoinSelect;
+}>;
+
 export async function createSession(
   db: Db,
   data: {
@@ -50,7 +58,23 @@ export async function createSession(
   });
 }
 
-export async function findById(db: Db, id: string, withSecrets = false) {
+export function findById(
+  db: Db,
+  id: string,
+  withSecrets: true,
+): Promise<LiveSessionJoin | null>;
+
+export function findById(
+  db: Db,
+  id: string,
+  withSecrets?: false,
+): Promise<LiveSessionList | null>;
+
+export async function findById(
+  db: Db,
+  id: string,
+  withSecrets = false,
+): Promise<LiveSessionJoin | LiveSessionList | null> {
   return db.liveSession.findUnique({
     where: { id },
     select: withSecrets ? liveSessionJoinSelect : liveSessionListSelect,

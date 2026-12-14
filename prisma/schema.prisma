@@ -149,15 +149,12 @@ model Applicant {
   lectureCenter  String?
   previousCenter String?
 
+  learningMode LearningMode @default(ONLINE)
+  programId    String?
+  program      Program?     @relation(fields: [programId], references: [id], onDelete: SetNull)
+
   isNewStudent Boolean @default(true)
   level        String?
-
-  /**
-   * Academic programme selected on the application. Nullable only for
-   * legacy applications created before programme selection was required.
-   */
-  programId String?
-  program   Program? @relation(fields: [programId], references: [id], onDelete: SetNull)
 
   papers ApplicantPaper[]
 
@@ -209,6 +206,7 @@ model Applicant {
   @@index([userId])
   @@index([cohortOfferId])
   @@index([programId])
+  @@index([learningMode])
 }
 
 model ApplicantPaper {
@@ -298,25 +296,25 @@ model User {
   adminAuditLogs AdminAuditLog[]
 
   // --- Student / community relations ---
-  studentProfile       StudentProfile?      @relation("StudentUser")
-  registeredStudents   StudentProfile[]     @relation("StudentRegisteredBy")
-  studentImportBatches StudentImportBatch[] @relation("StudentImportUploader")
-  grantedEnrollments   Enrollment[]         @relation("EnrollmentGrantedBy")
-  createdCohorts       Cohort[]             @relation("CohortCreatedBy")
-  cohortInstructorOf   CohortInstructor[]
-  createdAnnouncements Announcement[]       @relation("AnnouncementCreatedBy")
-  hostedLiveSessions   LiveSession[]        @relation("LiveSessionHost")
-  notifications        Notification[]
-  chatMessages         ChatMessage[]        @relation("ChatSender")
-  deletedChatMessages  ChatMessage[]        @relation("ChatMessageDeletedBy")
-  chatReadStates       ChatReadState[]
-  liveSessionAttendances LiveSessionAttendance[]
-  attendanceEvents       LiveSessionAttendanceEvent[] @relation("AttendanceEventActor")
-  attendanceExcuseRequests AttendanceExcuseRequest[] @relation("ExcuseRequester")
-  attendanceExcuseReviews  AttendanceExcuseRequest[] @relation("ExcuseReviewer")
+  studentProfile               StudentProfile?               @relation("StudentUser")
+  registeredStudents           StudentProfile[]              @relation("StudentRegisteredBy")
+  studentImportBatches         StudentImportBatch[]          @relation("StudentImportUploader")
+  grantedEnrollments           Enrollment[]                  @relation("EnrollmentGrantedBy")
+  createdCohorts               Cohort[]                      @relation("CohortCreatedBy")
+  cohortInstructorOf           CohortInstructor[]
+  createdAnnouncements         Announcement[]                @relation("AnnouncementCreatedBy")
+  hostedLiveSessions           LiveSession[]                 @relation("LiveSessionHost")
+  notifications                Notification[]
+  chatMessages                 ChatMessage[]                 @relation("ChatSender")
+  deletedChatMessages          ChatMessage[]                 @relation("ChatMessageDeletedBy")
+  chatReadStates               ChatReadState[]
+  liveSessionAttendances       LiveSessionAttendance[]
+  attendanceEvents             LiveSessionAttendanceEvent[]  @relation("AttendanceEventActor")
+  attendanceExcuseRequests     AttendanceExcuseRequest[]     @relation("ExcuseRequester")
+  attendanceExcuseReviews      AttendanceExcuseRequest[]     @relation("ExcuseReviewer")
   attendanceCorrectionRequests AttendanceCorrectionRequest[] @relation("CorrectionRequester")
   attendanceCorrectionReviews  AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
-  attendanceAuditLogs    AttendanceAuditLog[] @relation("AttendanceAuditActor")
+  attendanceAuditLogs          AttendanceAuditLog[]          @relation("AttendanceAuditActor")
 
   applications        Applicant[]            @relation("ApplicantUser")
   // Enrollment suspension history
@@ -657,6 +655,12 @@ model StudentImportBatch {
 // COHORT DOMAIN  (PHASE 1)
 // ============================================================
 
+enum LearningMode {
+  ONLINE
+  PHYSICAL
+  HYBRID
+}
+
 enum CohortStatus {
   DRAFT
   UPCOMING
@@ -732,11 +736,15 @@ model Cohort {
   description String?
 
   /**
-   * Physical lecture centre. Free text on purpose, aligned with
-   * Applicant.lectureCenter. Promote to a model only if centres gain
-   * their own behaviour (address, staff, capacity).
+   * Optional physical location for PHYSICAL/HYBRID groups; null for online groups.
+   * Kept as free text until centres need their own lifecycle and permissions.
    */
   centre String?
+
+  /**
+   * Delivery format for this structured learning group.
+   */
+  learningMode LearningMode @default(PHYSICAL)
 
   status CohortStatus @default(UPCOMING)
 
@@ -1140,13 +1148,19 @@ model LiveSession {
    */
   listedPublicly Boolean @default(true)
 
-  /** ONLINE | PHYSICAL | HYBRID — how the session is delivered. */
+  /**
+   * ONLINE | PHYSICAL | HYBRID — how the session is delivered.
+   */
   deliveryMode LiveSessionDeliveryMode @default(ONLINE)
 
-  /** When false, attendance is not collected for this session. */
+  /**
+   * When false, attendance is not collected for this session.
+   */
   attendanceEnabled Boolean @default(true)
 
-  /** Optional physical QR capture. Ignored when deliveryMode is ONLINE-only without physical leg. */
+  /**
+   * Optional physical QR capture. Ignored when deliveryMode is ONLINE-only without physical leg.
+   */
   qrAttendanceEnabled Boolean @default(false)
 
   status          LiveSessionStatus @default(SCHEDULED)
@@ -1165,12 +1179,12 @@ model LiveSession {
   /**
    * A session may serve several cohorts (joint classes).
    */
-  cohorts    LiveSessionCohort[]
-  recordings LiveSessionRecording[]
-  attendances LiveSessionAttendance[]
+  cohorts          LiveSessionCohort[]
+  recordings       LiveSessionRecording[]
+  attendances      LiveSessionAttendance[]
   attendanceEvents LiveSessionAttendanceEvent[]
   attendanceTokens LiveSessionAttendanceToken[]
-  excuseRequests AttendanceExcuseRequest[]
+  excuseRequests   AttendanceExcuseRequest[]
 
   @@index([status, startsAt])
   @@index([courseId])
@@ -1507,26 +1521,6 @@ model ProgramCourse {
    * Keep that metadata here rather than polluting Course.
    */
   /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
    * ORDERING: position is intentionally NOT unique. A unique position
    * makes drag-reorder swaps fail mid-transaction. Reorder inside one
    * transaction and break ties by (position, id) when reading.
@@ -1790,26 +1784,6 @@ model Topic {
    * Do not add a type enum merely to prepare for hypothetical features.
    */
   /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
    * ORDERING: position is intentionally NOT unique (see ProgramCourse).
    * SLUGS: (moduleId, slug) stays unique so findUnique accessors keep
    * working. On soft delete the service MUST suffix the slug
@@ -2432,7 +2406,6 @@ model Certificate {
   @@index([revokedAt])
 }
 
-
 enum LiveSessionDeliveryMode {
   ONLINE
   PHYSICAL
@@ -2501,21 +2474,21 @@ model LiveSessionAttendance {
    */
   cohortId String?
 
-  outcome AttendanceOutcome @default(UNVERIFIED)
+  outcome AttendanceOutcome     @default(UNVERIFIED)
   state   AttendanceRecordState @default(PROVISIONAL)
 
-  attendedSeconds Int @default(0)
+  attendedSeconds Int  @default(0)
   requiredSeconds Int?
 
-  firstCheckInAt  DateTime?
-  lastCheckOutAt  DateTime?
-  lateBySeconds   Int?
+  firstCheckInAt   DateTime?
+  lastCheckOutAt   DateTime?
+  lateBySeconds    Int?
   leftEarlySeconds Int?
 
-  evidenceSource AttendanceEvidenceSource?
+  evidenceSource  AttendanceEvidenceSource?
   calculationMeta Json?
 
-  finalizedAt DateTime?
+  finalizedAt   DateTime?
   finalizedById String?
 
   overrideReason String?
@@ -2525,10 +2498,10 @@ model LiveSessionAttendance {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  events LiveSessionAttendanceEvent[]
-  excuseRequests AttendanceExcuseRequest[]
+  events             LiveSessionAttendanceEvent[]
+  excuseRequests     AttendanceExcuseRequest[]
   correctionRequests AttendanceCorrectionRequest[]
-  auditLogs AttendanceAuditLog[]
+  auditLogs          AttendanceAuditLog[]
 
   @@unique([sessionId, userId])
   @@index([userId, outcome])
@@ -2552,7 +2525,7 @@ model LiveSessionAttendanceEvent {
   userId String
   user   User   @relation("AttendanceEventActor", fields: [userId], references: [id], onDelete: Restrict)
 
-  type AttendanceEventType
+  type   AttendanceEventType
   source AttendanceEvidenceSource
 
   /**
@@ -2568,7 +2541,7 @@ model LiveSessionAttendanceEvent {
   meta Json?
 
   recordedById String?
-  createdAt DateTime @default(now())
+  createdAt    DateTime @default(now())
 
   @@unique([sessionId, externalEventId])
   @@index([sessionId, userId, occurredAt])
@@ -2593,11 +2566,11 @@ model LiveSessionAttendanceToken {
 
   expiresAt DateTime
   revokedAt DateTime?
-  usedCount Int @default(0)
+  usedCount Int       @default(0)
   maxUses   Int? // null = unlimited within expiry (session-wide QR)
 
   createdById String?
-  createdAt DateTime @default(now())
+  createdAt   DateTime @default(now())
 
   @@index([sessionId, purpose, expiresAt])
 }
@@ -2614,7 +2587,9 @@ model AttendanceExcuseRequest {
   attendanceId String?
   attendance   LiveSessionAttendance? @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
 
-  /** ADVANCE before session; RETRO after */
+  /**
+   * ADVANCE before session; RETRO after
+   */
   timing String @default("RETRO")
 
   reasonCategory String
@@ -2624,7 +2599,7 @@ model AttendanceExcuseRequest {
   status AttendanceRequestStatus @default(PENDING)
 
   reviewedById String?
-  reviewedBy   User?   @relation("ExcuseReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedBy   User?     @relation("ExcuseReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewReason String?
   reviewedAt   DateTime?
 
@@ -2645,13 +2620,13 @@ model AttendanceCorrectionRequest {
   userId String
   user   User   @relation("CorrectionRequester", fields: [userId], references: [id], onDelete: Restrict)
 
-  explanation String @db.Text
+  explanation String  @db.Text
   evidenceUrl String?
 
   status AttendanceRequestStatus @default(PENDING)
 
   reviewedById String?
-  reviewedBy   User?   @relation("CorrectionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedBy   User?     @relation("CorrectionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewReason String?
   reviewedAt   DateTime?
 
@@ -2689,7 +2664,6 @@ model AttendanceAuditLog {
   @@index([sessionId, createdAt])
   @@index([actorId, createdAt])
 }
-
 
 // ============================================================
 // PAYMENTS

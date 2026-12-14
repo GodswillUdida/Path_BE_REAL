@@ -1,34 +1,104 @@
+
 import { z } from "zod";
-import { CohortMemberStatus, CohortStatus } from "@prisma/client";
+import {
+  CohortMemberStatus,
+  CohortStatus,
+  LearningMode,
+} from "@prisma/client";
 
-const uuid = z.string().uuid();
-const nonEmpty = z.string().trim().min(1).max(200);
+// -----------------------------------------------------------------------------
+// Shared primitives
+// -----------------------------------------------------------------------------
 
-export const createCohortSchema = z
-  .object({
-    name: nonEmpty,
-    slug: z
-      .string()
-      .trim()
-      .min(2)
-      .max(120)
-      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case")
-      .optional(),
-    description: z.string().trim().max(5000).optional().nullable(),
-    centre: z.string().trim().max(200).optional().nullable(),
-    startsAt: z.coerce.date().optional().nullable(),
-    endsAt: z.coerce.date().optional().nullable(),
-    capacity: z.number().int().positive().optional().nullable(),
-  })
-  .refine((d) => !d.startsAt || !d.endsAt || d.endsAt >= d.startsAt, {
-    message: "endsAt must be on or after startsAt",
-    path: ["endsAt"],
+const uuidSchema = z.string().uuid();
+
+const nameSchema = z.string().trim().min(1).max(200);
+
+const slugSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: "Slug must be lowercase kebab-case",
   });
 
-export const updateCohortSchema = createCohortSchema.partial().refine(
-  (d) => Object.keys(d).length > 0,
-  { message: "At least one field is required" },
+const dateSchema = z.coerce.date();
+
+const optionalNullableDateSchema = dateSchema.optional().nullable();
+
+// -----------------------------------------------------------------------------
+// Shared validation helpers
+// -----------------------------------------------------------------------------
+
+function validateDateRange<
+  T extends {
+    startsAt?: Date | null;
+    endsAt?: Date | null;
+    opensAt?: Date | null;
+    closesAt?: Date | null;
+  },
+>(
+  data: T,
+  ctx: z.RefinementCtx,
+  startKey: "startsAt" | "opensAt",
+  endKey: "endsAt" | "closesAt",
+) {
+  const start = data[startKey];
+  const end = data[endKey];
+
+  if (start && end && end < start) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${endKey} must be on or after ${startKey}`,
+      path: [endKey],
+    });
+  }
+}
+
+function requireAtLeastOneField<T extends z.ZodRawShape>(
+  schema: z.ZodObject<T>,
+) {
+  return schema.refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field is required",
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Cohorts
+// -----------------------------------------------------------------------------
+
+const cohortFields = {
+  name: nameSchema,
+  slug: slugSchema.optional(),
+  description: z.string().trim().max(5000).optional().nullable(),
+  centre: z.string().trim().max(200).optional().nullable(),
+  learningMode: z.nativeEnum(LearningMode).default(LearningMode.PHYSICAL),
+  startsAt: optionalNullableDateSchema,
+  endsAt: optionalNullableDateSchema,
+  capacity: z.number().int().positive().optional().nullable(),
+} satisfies z.ZodRawShape;
+
+const cohortObjectSchema = z.object(cohortFields);
+
+export const createCohortSchema = cohortObjectSchema.superRefine(
+  (data, ctx) => {
+    validateDateRange(data, ctx, "startsAt", "endsAt");
+  },
 );
+
+const updateCohortObjectSchema = cohortObjectSchema
+  .partial()
+  .omit({ learningMode: true })
+  .extend({
+    learningMode: z.nativeEnum(LearningMode).optional(),
+  });
+
+export const updateCohortSchema = requireAtLeastOneField(
+  updateCohortObjectSchema,
+).superRefine((data, ctx) => {
+  validateDateRange(data, ctx, "startsAt", "endsAt");
+});
 
 export const transitionCohortSchema = z.object({
   status: z.enum([
@@ -51,39 +121,66 @@ export const listCohortsQuerySchema = z.object({
   includeDeleted: z
     .enum(["true", "false"])
     .optional()
-    .transform((v) => v === "true"),
+    .transform((value) => value === "true"),
 });
 
 export const addCohortCourseSchema = z.object({
-  courseId: uuid,
+  courseId: uuidSchema,
 });
 
-export const createCohortOfferSchema = z
-  .object({
-    name: nonEmpty,
-    price: z.coerce.number().nonnegative(),
-    currency: z.string().trim().length(3).default("NGN"),
-    includesCourseAccess: z.boolean().default(true),
-    bonusDays: z.number().int().min(0).max(3650).default(0),
-    opensAt: z.coerce.date().optional().nullable(),
-    closesAt: z.coerce.date().optional().nullable(),
-    isActive: z.boolean().default(true),
-    sortOrder: z.number().int().default(0),
-  })
-  .refine((d) => !d.opensAt || !d.closesAt || d.closesAt >= d.opensAt, {
-    message: "closesAt must be on or after opensAt",
-    path: ["closesAt"],
-  });
+// -----------------------------------------------------------------------------
+// Cohort offers
+// -----------------------------------------------------------------------------
 
-export const updateCohortOfferSchema = createCohortOfferSchema.partial().refine(
-  (d) => Object.keys(d).length > 0,
-  { message: "At least one field is required" },
+const cohortOfferFields = {
+  name: nameSchema,
+  price: z.coerce.number().nonnegative(),
+  currency: z.string().trim().length(3).default("NGN"),
+  includesCourseAccess: z.boolean().default(true),
+  bonusDays: z.number().int().min(0).max(3650).default(0),
+  opensAt: optionalNullableDateSchema,
+  closesAt: optionalNullableDateSchema,
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+} satisfies z.ZodRawShape;
+
+const cohortOfferObjectSchema = z.object(cohortOfferFields);
+
+export const createCohortOfferSchema = cohortOfferObjectSchema.superRefine(
+  (data, ctx) => {
+    validateDateRange(data, ctx, "opensAt", "closesAt");
+  },
 );
 
+const updateCohortOfferObjectSchema = cohortOfferObjectSchema
+  .partial()
+  .extend({
+    currency: z.string().trim().length(3).optional(),
+    includesCourseAccess: z.boolean().optional(),
+    bonusDays: z.number().int().min(0).max(3650).optional(),
+    isActive: z.boolean().optional(),
+    sortOrder: z.number().int().optional(),
+  });
+
+export const updateCohortOfferSchema = requireAtLeastOneField(
+  updateCohortOfferObjectSchema,
+).superRefine((data, ctx) => {
+  validateDateRange(data, ctx, "opensAt", "closesAt");
+});
+
+// -----------------------------------------------------------------------------
+// Cohort membership
+// -----------------------------------------------------------------------------
+
 export const grantMemberSchema = z.object({
-  userId: uuid,
-  /** null = permanent (no expiry); omit = default cohort.endsAt */
-  expiresAt: z.coerce.date().optional().nullable(),
+  userId: uuidSchema,
+
+  /**
+   * null = permanent (no expiry)
+   * omitted = default cohort.endsAt
+   */
+  expiresAt: optionalNullableDateSchema,
+
   reason: z.string().trim().min(1).max(500),
 });
 
@@ -92,19 +189,34 @@ export const memberStatusSchema = z.object({
 });
 
 export const assignInstructorSchema = z.object({
-  userId: uuid,
+  userId: uuidSchema,
 });
+
+// -----------------------------------------------------------------------------
+// Cohort discovery
+// -----------------------------------------------------------------------------
 
 export const discoveryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   centre: z.string().trim().max(200).optional(),
+  learningMode: z.nativeEnum(LearningMode).optional(),
 });
+
+// -----------------------------------------------------------------------------
+// Inferred types
+// -----------------------------------------------------------------------------
 
 export type CreateCohortInput = z.infer<typeof createCohortSchema>;
 export type UpdateCohortInput = z.infer<typeof updateCohortSchema>;
 export type TransitionCohortInput = z.infer<typeof transitionCohortSchema>;
 export type ListCohortsQuery = z.infer<typeof listCohortsQuerySchema>;
-export type CreateCohortOfferInput = z.infer<typeof createCohortOfferSchema>;
-export type UpdateCohortOfferInput = z.infer<typeof updateCohortOfferSchema>;
+
+export type CreateCohortOfferInput = z.infer<
+  typeof createCohortOfferSchema
+>;
+export type UpdateCohortOfferInput = z.infer<
+  typeof updateCohortOfferSchema
+>;
+
 export type GrantMemberInput = z.infer<typeof grantMemberSchema>;

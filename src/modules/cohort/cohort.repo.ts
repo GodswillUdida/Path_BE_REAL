@@ -15,6 +15,7 @@ export const cohortDetailSelect = {
   slug: true,
   description: true,
   centre: true,
+  learningMode: true,
   status: true,
   startsAt: true,
   endsAt: true,
@@ -120,6 +121,7 @@ export async function findCohortRow(
 ): Promise<{
   id: string;
   status: CohortStatus;
+  learningMode: import("@prisma/client").LearningMode;
   endsAt: Date | null;
   capacity: number | null;
   deletedAt: Date | null;
@@ -127,8 +129,17 @@ export async function findCohortRow(
 } | null> {
   return db.cohort.findUnique({
     where: { id },
-    select: { id: true, status: true, endsAt: true, capacity: true, deletedAt: true, name: true },
+    select: { id: true, status: true, learningMode: true, endsAt: true, capacity: true, deletedAt: true, name: true },
   });
+}
+
+export async function hasCohortActivity(db: Db, cohortId: string): Promise<boolean> {
+  const [members, applicants, orderItems] = await Promise.all([
+    db.cohortMember.count({ where: { cohortId } }),
+    db.applicant.count({ where: { cohortOffer: { cohortId } } }),
+    db.orderItem.count({ where: { cohortOffer: { cohortId } } }),
+  ]);
+  return members > 0 || applicants > 0 || orderItems > 0;
 }
 
 export async function slugExists(db: Db, slug: string, excludeId?: string): Promise<boolean> {
@@ -146,6 +157,7 @@ export async function createCohort(
     slug: string;
     description?: string | null;
     centre?: string | null;
+    learningMode: import("@prisma/client").LearningMode;
     startsAt?: Date | null;
     endsAt?: Date | null;
     capacity?: number | null;
@@ -159,6 +171,7 @@ export async function createCohort(
       slug: data.slug,
       description: data.description ?? null,
       centre: data.centre ?? null,
+      learningMode: data.learningMode,
       startsAt: data.startsAt ?? null,
       endsAt: data.endsAt ?? null,
       capacity: data.capacity ?? null,
@@ -210,7 +223,7 @@ export async function listCohorts(
 
 export async function listDiscoverable(
   db: Db,
-  q: { skip: number; take: number; centre?: string; now: Date },
+  q: { skip: number; take: number; centre?: string; learningMode?: import("@prisma/client").LearningMode; now: Date },
 ): Promise<{ rows: CohortDetail[]; total: number }> {
   const where: Prisma.CohortWhereInput = {
     deletedAt: null,
@@ -226,6 +239,7 @@ export async function listDiscoverable(
     },
   };
   if (q.centre) where.centre = { contains: q.centre, mode: "insensitive" };
+  if (q.learningMode) where.learningMode = q.learningMode;
   const [rows, total] = await Promise.all([
     db.cohort.findMany({
       where,
@@ -437,7 +451,7 @@ export async function updateOffer(tx: Tx, id: string, data: Prisma.CohortOfferUp
 export async function findOffer(db: Db, id: string) {
   return db.cohortOffer.findUnique({
     where: { id },
-    include: { cohort: { select: { id: true, name: true, status: true, deletedAt: true } } },
+    include: { cohort: { select: { id: true, name: true, status: true, learningMode: true, centre: true, startsAt: true, endsAt: true, deletedAt: true } } },
   });
 }
 

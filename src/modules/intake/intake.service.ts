@@ -1,33 +1,48 @@
+
 import { Prisma, PrismaClient, ApplicantStatus } from "@prisma/client";
+
 import {
-  insertApplicantWithProfile,
   deleteApplicant,
   existsByEmail,
   findApplicantByEmail,
-  findUserIdentityByEmail,
   findUserIdentityById,
   getApplicantById,
   getCountByStatus,
   listApplicants,
   updateApplicant,
   updateApplicantStatus,
+  validateApplicantSelection,
+  insertApplicantWithProfile,
 } from "./intake.repo";
+
 import {
   CreateApplicantInput,
   UpdateApplicantInput,
   ListApplicantsQuery,
   ApplicantResponse,
 } from "./intake.types";
-import { badRequest, conflict, unauthorized } from "@/utils/errors";
+
+import {
+  startPendingRegistration,
+  type PendingStarted,
+} from "./pending-registration.service";
 
 import { resolveApplicantPaperSelection } from "./intake.selection";
-import { hashPassword } from "@/utils/hash";
-import { sessionUserSelect } from "@/modules/auth/auth.select";
+
+import {
+  badRequest,
+  conflict,
+  unauthorized,
+} from "@/utils/errors";
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
+type ApplicantRecord = NonNullable<
+  Awaited<ReturnType<typeof getApplicantById>>
+>;
+
 const formatApplicantResponse = (
-  applicant: NonNullable<Awaited<ReturnType<typeof getApplicantById>>>,
+  applicant: ApplicantRecord,
 ): ApplicantResponse => ({
   id: applicant.id,
   fullName: applicant.fullName,
@@ -44,6 +59,7 @@ const formatApplicantResponse = (
   status: applicant.status,
   userId: applicant.userId,
   programId: applicant.programId,
+  learningMode: applicant.learningMode,
   program: applicant.program,
   cohortOfferId: applicant.cohortOfferId,
   approvedAt: applicant.approvedAt,
@@ -57,150 +73,137 @@ const formatApplicantResponse = (
     ? {
         id: applicant.studentProfile.id,
         status: applicant.studentProfile.status,
-        registrationSource: applicant.studentProfile.registrationSource,
+        registrationSource:
+          applicant.studentProfile.registrationSource,
         userId: applicant.studentProfile.userId,
       }
     : null,
 });
 
-export type RegisterOutcome = {
-  kind: "registered";
-  applicant: ApplicantResponse;
-  /** Present only when this request created a new account and session. */
-  sessionUser?: Awaited<ReturnType<typeof getSessionUserForApplication>>;
-};
-
-async function getSessionUserForApplication(tx: Prisma.TransactionClient, userId: string) {
-  return tx.user.findUniqueOrThrow({
-    where: { id: userId },
-    select: sessionUserSelect,
-  });
-}
-
 /**
- * Application submission creates the applicant and registered-student profile
- * immediately. Email ownership verification is intentionally deferred.
+ * Anonymous registration does not create an account or Applicant.
+ * It creates a pending registration and sends an email verification code.
  *
- * Anonymous applicants choose a password in the application form and receive
- * a session after the account, applicant and profile are committed atomically.
- * Existing accounts must sign in before applying; we never link accounts by
- * an unverified email address.
+ * Signed-in registration requires:
+ * - A valid existing account.
+ * - A verified email address.
+ * - The application email to match the account email.
+ *
+ * The Applicant and StudentProfile are created atomically.
  */
+export type RegisterOutcome =
+  | {
+      kind: "pending_verification";
+      pending: PendingStarted;
+    }
+  | {
+      kind: "registered";
+      applicant: ApplicantResponse;
+    };
+
 export const registerApplicantService = async (
   prisma: PrismaClient,
   input: CreateApplicantInput,
-  ctx: { sessionUserId?: string; ipAddress?: string } = {},
+  ctx: {
+    sessionUserId?: string;
+    ipAddress?: string;
+  } = {},
 ): Promise<RegisterOutcome> => {
   const email = normalizeEmail(input.email);
-  input = { ...input, email };
+  const application = { ...input, email };
 
+  // Anonymous applicants must prove email ownership before an account
+  // or application is created.
   if (!ctx.sessionUserId) {
-    const password = input.password;
-    if (!password) {
-      throw badRequest("Password is required to create your account", {
-        code: "PASSWORD_REQUIRED",
-      });
-    }
+    await validateApplicantSelection(prisma, application);
 
-    const existingUser = await findUserIdentityByEmail(prisma, email);
-    if (existingUser) {
-      throw conflict("An account with this email already exists. Please log in before applying.", {
-        code: "LOGIN_REQUIRED",
-      });
-    }
+    const pending = await startPendingRegistration(
+      prisma,
+      application,
+      { ipAddress: ctx.ipAddress },
+    );
 
-    const existingApplicant = await findApplicantByEmail(prisma, email);
-    if (existingApplicant) {
-      throw conflict("An application with this email already exists", {
-        code: "APPLICANT_ALREADY_EXISTS",
-      });
-    }
+    return {
+      kind: "pending_verification",
+      pending,
+    };
+  }
 
-    const passwordHash = await hashPassword(password);
+  // Existing account application.
+  const user = await findUserIdentityById(
+    prisma,
+    ctx.sessionUserId,
+  );
 
-    try {
-      const created = await prisma.$transaction(
-        async (tx) => {
-          const user = await tx.user.create({
-            data: {
-              name: input.fullName,
-              email,
-              // Email verification is deferred. Do not represent this address
-              // as verified; application-created accounts have a scoped login
-              // exception in the authentication service.
-              emailVerified: false,
-              accounts: {
-                create: {
-                  provider: "credentials",
-                  providerId: email,
-                  password: passwordHash,
-                },
-              },
-            },
-            select: { id: true },
-          });
+  if (!user) {
+    throw unauthorized("Invalid session");
+  }
 
-          const paperSelections = await resolveApplicantPaperSelection(
-            tx,
-            input.programId,
-            input.papers,
-          );
-          const applicant = await insertApplicantWithProfile(
-            tx,
-            input,
-            user.id,
-            paperSelections,
-          );
-          const sessionUser = await getSessionUserForApplication(tx, user.id);
+  if (!user.emailVerified) {
+    throw unauthorized(
+      "Verify your email address before submitting an application",
+    );
+  }
 
-          return { applicant, sessionUser };
-        },
-        { maxWait: 5_000, timeout: 15_000 },
-      );
+  if (normalizeEmail(user.email) !== email) {
+    throw badRequest(
+      "Application email must match the signed-in account",
+      { code: "EMAIL_MISMATCH" },
+    );
+  }
 
+  const existingApplicant = await findApplicantByEmail(
+    prisma,
+    email,
+  );
+
+  if (existingApplicant) {
+    if (
+      existingApplicant.userId === user.id &&
+      existingApplicant.studentProfile
+    ) {
       return {
         kind: "registered",
-        applicant: formatApplicantResponse(created.applicant),
-        sessionUser: created.sessionUser,
+        applicant: formatApplicantResponse(existingApplicant),
       };
-    } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-        throw conflict("An account with this email already exists. Please log in before applying.", {
-          code: "LOGIN_REQUIRED",
-        });
-      }
-      throw err;
     }
-  }
 
-  const sessionUser = await findUserIdentityById(prisma, ctx.sessionUserId);
-  if (!sessionUser) throw unauthorized("Invalid session");
-  if (normalizeEmail(sessionUser.email) !== email) {
-    throw badRequest("Application email must match the signed-in account", {
-      code: "EMAIL_MISMATCH",
-    });
-  }
-
-  const existingApplicant = await findApplicantByEmail(prisma, email);
-  if (existingApplicant) {
-    if (existingApplicant.userId === sessionUser.id && existingApplicant.studentProfile) {
-      return { kind: "registered", applicant: formatApplicantResponse(existingApplicant) };
-    }
-    throw conflict("An application with this email already exists", {
-      code: "APPLICANT_ALREADY_EXISTS",
-    });
-  }
-
-  const applicant = await prisma.$transaction(async (tx) => {
-    const paperSelections = await resolveApplicantPaperSelection(
-      tx,
-      input.programId,
-      input.papers,
+    throw conflict(
+      "An application with this email already exists",
+      { code: "APPLICANT_ALREADY_EXISTS" },
     );
-    return insertApplicantWithProfile(tx, input, sessionUser.id, paperSelections);
-  });
+  }
 
-  return { kind: "registered", applicant: formatApplicantResponse(applicant) };
+  // Resolve and validate the submitted selection inside the same
+  // transaction that creates the Applicant and StudentProfile.
+  const applicant = await prisma.$transaction(
+    async (tx) => {
+      await validateApplicantSelection(tx, application);
+
+      const paperSelections =
+        await resolveApplicantPaperSelection(
+          tx,
+          application.programId,
+          application.papers,
+        );
+
+      return insertApplicantWithProfile(
+        tx,
+        application,
+        user.id,
+        paperSelections,
+      );
+    },
+    {
+      maxWait: 5_000,
+      timeout: 15_000,
+    },
+  );
+
+  return {
+    kind: "registered",
+    applicant: formatApplicantResponse(applicant),
+  };
 };
 
 export const getApplicantService = async (
@@ -208,7 +211,13 @@ export const getApplicantService = async (
   id: string,
 ): Promise<ApplicantResponse> => {
   const applicant = await getApplicantById(prisma, id);
-  if (!applicant) throw badRequest("Applicant not found");
+
+  if (!applicant) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
+    });
+  }
+
   return formatApplicantResponse(applicant);
 };
 
@@ -216,11 +225,17 @@ export const listApplicantsService = async (
   prisma: PrismaClient,
   query: ListApplicantsQuery,
 ) => {
-  const page = query.page || 1;
-  const limit = query.limit || 10;
-  const result = await listApplicants(prisma, { ...query, page, limit });
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 10;
+
+  const result = await listApplicants(prisma, {
+    ...query,
+    page,
+    limit,
+  });
+
   return {
-    data: result.data.map((a) => formatApplicantResponse(a)),
+    data: result.data.map(formatApplicantResponse),
     pagination: result.pagination,
   };
 };
@@ -231,39 +246,81 @@ export const updateApplicantService = async (
   input: UpdateApplicantInput,
 ): Promise<ApplicantResponse> => {
   const existing = await getApplicantById(prisma, id);
-  if (!existing) throw badRequest("Applicant not found");
 
-  if (
-    input.programId !== undefined &&
-    input.programId !== existing.programId &&
-    input.papers === undefined
-  ) {
-    throw badRequest("Select the courses for the new programme", {
-      code: "PAPERS_REQUIRED_FOR_PROGRAM_CHANGE",
+  if (!existing) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
     });
   }
 
-  if (input.email && normalizeEmail(input.email) !== existing.email) {
-    const duplicate = await existsByEmail(prisma, normalizeEmail(input.email));
+  const normalizedInput = {
+    ...input,
+    ...(input.email !== undefined
+      ? { email: normalizeEmail(input.email) }
+      : {}),
+  };
+
+  if (
+    normalizedInput.programId !== undefined &&
+    normalizedInput.programId !== existing.programId &&
+    normalizedInput.papers === undefined
+  ) {
+    throw badRequest(
+      "Select the courses for the new programme",
+      { code: "PAPERS_REQUIRED_FOR_PROGRAM_CHANGE" },
+    );
+  }
+
+  if (
+    normalizedInput.email &&
+    normalizedInput.email !== normalizeEmail(existing.email)
+  ) {
+    const duplicate = await existsByEmail(
+      prisma,
+      normalizedInput.email,
+    );
+
     if (duplicate) {
-      throw conflict("Email already in use", { code: "EMAIL_ALREADY_IN_USE" });
+      throw conflict("Email already in use", {
+        code: "EMAIL_ALREADY_IN_USE",
+      });
     }
   }
 
-  await prisma.$transaction(async (tx) => {
-    const effectiveProgramId = input.programId ?? existing.programId;
-    const paperSelections =
-      input.papers !== undefined
-        ? await resolveApplicantPaperSelection(
-            tx,
-            effectiveProgramId ?? "",
-            input.papers,
-          )
-        : undefined;
-    await updateApplicant(tx, id, input, paperSelections);
-  });
-  const fullUpdated = await getApplicantById(prisma, id);
-  return formatApplicantResponse(fullUpdated!);
+  await prisma.$transaction(
+    async (tx) => {
+      const effectiveProgramId =
+        normalizedInput.programId ?? existing.programId;
+
+      const paperSelections =
+        normalizedInput.papers !== undefined
+          ? await resolveApplicantPaperSelection(
+              tx,
+              effectiveProgramId ?? "",
+              normalizedInput.papers,
+            )
+          : undefined;
+
+      await updateApplicant(
+        tx,
+        id,
+        normalizedInput,
+        paperSelections,
+      );
+    },
+    {
+      maxWait: 5_000,
+      timeout: 15_000,
+    },
+  );
+
+  const updated = await getApplicantById(prisma, id);
+
+  if (!updated) {
+    throw new Error("APPLICANT_UPDATE_FAILED");
+  }
+
+  return formatApplicantResponse(updated);
 };
 
 export const updateApplicantStatusService = async (
@@ -272,11 +329,23 @@ export const updateApplicantStatusService = async (
   newStatus: ApplicantStatus,
   _adminId: string,
 ): Promise<ApplicantResponse> => {
-  const applicant = await getApplicantById(prisma, id);
-  if (!applicant) throw badRequest("Applicant not found");
+  const existing = await getApplicantById(prisma, id);
+
+  if (!existing) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
+    });
+  }
+
   await updateApplicantStatus(prisma, id, newStatus);
-  const fullUpdated = await getApplicantById(prisma, id);
-  return formatApplicantResponse(fullUpdated!);
+
+  const updated = await getApplicantById(prisma, id);
+
+  if (!updated) {
+    throw new Error("APPLICANT_STATUS_UPDATE_FAILED");
+  }
+
+  return formatApplicantResponse(updated);
 };
 
 export const deleteApplicantService = async (
@@ -284,13 +353,23 @@ export const deleteApplicantService = async (
   id: string,
 ): Promise<{ success: boolean }> => {
   const applicant = await getApplicantById(prisma, id);
-  if (!applicant) throw badRequest("Applicant not found");
+
+  if (!applicant) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
+    });
+  }
+
   await deleteApplicant(prisma, id);
+
   return { success: true };
 };
 
-export const getStatsService = async (prisma: PrismaClient) => {
+export const getStatsService = async (
+  prisma: PrismaClient,
+) => {
   const countByStatus = await getCountByStatus(prisma);
+
   const stats = {
     total: 0,
     pending: 0,
@@ -298,10 +377,16 @@ export const getStatsService = async (prisma: PrismaClient) => {
     approved: 0,
     rejected: 0,
   };
-  countByStatus.forEach((item) => {
+
+  for (const item of countByStatus) {
     stats.total += item._count;
+
     const key = item.status.toLowerCase() as keyof typeof stats;
-    if (key in stats) stats[key] = item._count;
-  });
+
+    if (key in stats) {
+      stats[key] = item._count;
+    }
+  }
+
   return stats;
 };

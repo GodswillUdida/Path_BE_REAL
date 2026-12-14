@@ -649,17 +649,31 @@ export async function updateApplicant(
 }
 
 export async function updateApplicantStatus(
-  prisma: PrismaClient,
+  tx: Tx,
   id: string,
   status: ApplicantStatus,
+  adminId: string,
 ) {
+  const current = await tx.applicant.findUnique({
+    where: { id },
+    select: { status: true },
+  });
+
+  if (!current) {
+    throw badRequest("Applicant not found", {
+      code: "APPLICANT_NOT_FOUND",
+    });
+  }
+
   const data: Prisma.ApplicantUpdateInput = { status };
 
   if (status === ApplicantStatus.APPROVED) {
     data.approvedAt = new Date();
+  } else {
+    data.approvedAt = null;
   }
 
-  return prisma.applicant.update({
+  const updated = await tx.applicant.update({
     where: { id },
     data,
     select: {
@@ -669,6 +683,22 @@ export async function updateApplicantStatus(
       updatedAt: true,
     },
   });
+
+  await tx.adminAuditLog.create({
+    data: {
+      adminId,
+      action: "APPLICANT_STATUS_CHANGED",
+      targetType: "Applicant",
+      targetId: id,
+      metadata: {
+        before: { status: current.status },
+        after: { status: updated.status },
+      },
+    },
+    select: { id: true },
+  });
+
+  return updated;
 }
 
 export async function deleteApplicant(

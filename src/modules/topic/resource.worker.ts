@@ -30,6 +30,9 @@ import {
 import { createWorker } from "@/lib/queues/create-worker";
 import { QUEUE_NAMES } from "@/lib/queues/registry";
 import * as repo from "./topic.repo";
+import { invalidateTopicList } from "./topic.cache";
+import * as moduleCache from "../module/module.cache";
+import * as courseCache from "../course/course.cache";
 import type { ResourceUploadJob } from "./resource.queue";
 
 /**
@@ -41,6 +44,23 @@ const MAX_BUFFERED_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 const MISSING_FILE_MESSAGE =
   "Staged upload file is missing (removed before processing). Please upload the file again.";
+
+type ResourceCacheContext = NonNullable<
+  Awaited<ReturnType<typeof repo.findResourceForWorker>>
+>;
+
+async function invalidateResourceReadModels(
+  resource: ResourceCacheContext,
+): Promise<void> {
+  await Promise.all([
+    invalidateTopicList(resource.topic.moduleId),
+    moduleCache.invalidateModuleList(resource.topic.module.courseId),
+    courseCache.invalidateCourse(
+      resource.topic.module.courseId,
+      resource.topic.module.course.slug,
+    ),
+  ]);
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -150,6 +170,7 @@ async function processResourceUpload(
     return; // clean exit — nothing left to mark READY
   }
 
+  await invalidateResourceReadModels(resource);
   await removeStagedFile(filePath, ctx);
 
   logger.info("Resource uploaded to Bunny Storage", { ...ctx, storageKey });
@@ -185,6 +206,7 @@ resourceUploadWorker.on("failed", async (job, error) => {
   const ctx = { resourceId, jobId: job.id, attemptsMade, attempts };
 
   if (!exhausted && !unrecoverable) {
+    const resource = await repo.findResourceForWorker(resourceId).catch(() => null);
     await repo
       .recordResourceRetry(resourceId, attemptsMade, error.message)
       .catch((dbError: unknown) =>
@@ -194,6 +216,8 @@ resourceUploadWorker.on("failed", async (job, error) => {
         }),
       );
 
+    if (resource) await invalidateResourceReadModels(resource);
+
     logger.warn("Resource upload will retry", {
       ...ctx,
       error: error.message,
@@ -202,6 +226,7 @@ resourceUploadWorker.on("failed", async (job, error) => {
     return;
   }
 
+  const resource = await repo.findResourceForWorker(resourceId).catch(() => null);
   await repo
     .recordResourceFailure(
       resourceId,
@@ -214,6 +239,8 @@ resourceUploadWorker.on("failed", async (job, error) => {
         error: errorMessage(dbError),
       }),
     );
+
+  if (resource) await invalidateResourceReadModels(resource);
 
   await removeStagedFile(filePath, ctx);
 

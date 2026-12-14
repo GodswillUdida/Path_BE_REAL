@@ -48,6 +48,7 @@ import { withMetrics } from "../../utils/observability";
 
 import * as repo from "./course.repository";
 import * as cache from "./course.cache";
+import * as programCache from "../program/program.cache";
 
 import type {
   CreateCourseInput,
@@ -95,6 +96,21 @@ type StatusTransitionParams = {
   actorId: string;
   actorRole: string;
 };
+
+/**
+ * Course data is embedded in Program detail responses. Keep both cache
+ * domains coherent after a course mutation; Redis remains best-effort.
+ */
+async function invalidateCourseAndProgramCaches(
+  course: CourseDetail,
+): Promise<void> {
+  await Promise.all([
+    cache.invalidateCourse(course.id, course.slug),
+    ...course.programs.map(({ program }) =>
+      programCache.invalidateProgram(program.id, program.slug),
+    ),
+  ]);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONSTRAINT TRANSLATION
@@ -167,10 +183,8 @@ async function transitionCourseStatus(params: {
 
     const updated = await mutate(id);
 
-    await Promise.all([
-      cache.invalidateCourse(id, existing.slug),
-      cache.setCachedCourseDetail(updated),
-    ]);
+    await invalidateCourseAndProgramCaches(updated);
+    await cache.setCachedCourseDetail(updated);
 
     logger.info(`course.${action}`, {
       courseId: id,
@@ -295,6 +309,10 @@ export async function createCourse({
       }
     }
 
+    // A newly created course changes course lists and, when linked,
+    // the denormalized course collection inside each published Program.
+    await invalidateCourseAndProgramCaches(course);
+
     logger.info("course.created", {
       courseId: course.id,
       instructorId,
@@ -403,7 +421,7 @@ export async function updateCourse({
 }: UpdateCourseParams): Promise<CourseDetail> {
   return withMetrics("course.update", async () => {
     // ── Ownership / existence check ──────────────────────────────────────────
-    const existing = await repo.findCourseExists(id);
+    const existing = await repo.findCourseById(id);
     if (!existing) throw notFound("Course not found");
 
     await assertCanManageCourse(id, actorId, actorRole, "update");
@@ -471,8 +489,9 @@ export async function updateCourse({
       handleWriteConstraints(err);
     }
 
-    // ── Invalidate stale cache ───────────────────────────────────────────────
-    await cache.invalidateCourse(id, existing.slug);
+    // Course detail is denormalized into Program detail/list responses.
+    // Invalidate both domains before warming the updated public course entry.
+    await invalidateCourseAndProgramCaches(updated);
     await cache.setCachedCourseDetail(updated);
 
     // ── Enqueue video preview AFTER commit (see fix note above) ─────────────
@@ -571,7 +590,7 @@ export async function deleteCourse({
     await assertCanManageCourse(id, actorId, actorRole, "delete");
 
     await repo.softDeleteCourse(id);
-    await cache.invalidateCourse(id, existing.slug);
+    await invalidateCourseAndProgramCaches(existing);
 
     logger.info("course.deleted", { courseId: id, actorId });
   });

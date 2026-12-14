@@ -31,7 +31,12 @@ export async function countCreatedSince(db: Db, email: string, since: Date): Pro
 export async function supersedeOpen(tx: Tx, email: string): Promise<number> {
   const r = await tx.pendingRegistration.updateMany({
     where: { email, status: PendingRegistrationStatus.PENDING },
-    data: { status: PendingRegistrationStatus.SUPERSEDED },
+    data: {
+      status: PendingRegistrationStatus.SUPERSEDED,
+      payload: {},
+      passwordHash: "",
+      codeHash: "",
+    },
   });
   return r.count;
 }

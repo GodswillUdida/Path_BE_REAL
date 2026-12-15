@@ -3,6 +3,7 @@ import { authGuard } from "@/middleware/authGuard";
 import { roleGuard } from "@/middleware/roleGuard";
 import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 import * as controller from "./instructor.controller";
+import * as announcementController from "@/modules/announcement/announcement.controller";
 
 const router = Router();
 router.use(authGuard, roleGuard("instructor"));
@@ -20,5 +21,15 @@ router.get("/cohorts/:id", controller.cohort);
 router.get("/students/:studentId", controller.student);
 router.get("/sessions", controller.sessions);
 router.get("/sessions/:id", controller.session);
+
+// Reuse the existing announcement domain and its cohort-level authorization.
+router.get("/announcements", announcementController.listAdmin);
+router.post("/announcements", freshRoleGuard("instructor"), announcementController.create);
+router.get("/announcements/:id", announcementController.getOne);
+router.patch("/announcements/:id", freshRoleGuard("instructor"), announcementController.update);
+router.post("/announcements/:id/publish", freshRoleGuard("instructor"), announcementController.publish);
+router.post("/announcements/:id/unpublish", freshRoleGuard("instructor"), announcementController.unpublish);
+router.post("/announcements/:id/archive", freshRoleGuard("instructor"), announcementController.archive);
+router.delete("/announcements/:id", freshRoleGuard("instructor"), announcementController.remove);
 
 export default router;

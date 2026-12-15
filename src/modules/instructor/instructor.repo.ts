@@ -182,10 +182,27 @@ export async function listCourseStudents(
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
     ] },
     AND: [
-      { OR: [
-        { course: { instructorId: userId } },
-        { user: { studentProfile: { is: { cohortMemberships: { some: { cohort: { instructors: { some: { userId } }, courses: { some: { courseId } } } } } } } },
-      ] },
+      {
+        OR: [
+          { course: { instructorId: userId } },
+          {
+            user: {
+              studentProfile: {
+                is: {
+                  cohortMemberships: {
+                    some: {
+                      cohort: {
+                        instructors: { some: { userId } },
+                        courses: { some: { courseId } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
       ...(q.search ? [{ user: { OR: [
         { name: { contains: q.search, mode: "insensitive" as const } },
         { email: { contains: q.search, mode: "insensitive" as const } },
@@ -213,7 +230,15 @@ export async function findAssignedStudent(db: Db, instructorId: string, studentI
       id: studentId,
       deletedAt: null,
       OR: [
-        { studentProfile: { is: { cohortMemberships: { some: { cohort: { instructors: { some: { userId: instructorId } } } } } } },
+        {
+          studentProfile: {
+            is: {
+              cohortMemberships: {
+                some: { cohort: { instructors: { some: { userId: instructorId } } } },
+              },
+            },
+          },
+        },
         { enrollments: { some: { course: { instructorId } } } },
       ],
     },

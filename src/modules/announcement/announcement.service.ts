@@ -190,13 +190,7 @@ export async function listAnnouncementsAdminService(
 
   const [assignedCohortIds, assignedCourseIds] = await Promise.all([
     repo.listAssignedCohortIds(prisma, actor.id),
-    repo.listAssignedCourseIds(prisma, actor.id, (await prisma.course.findMany({
-      where: { deletedAt: null, OR: [
-        { instructorId: actor.id },
-        { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId: actor.id } } } } } },
-      ] },
-      select: { id: true },
-    })).map((course) => course.id)),
+    repo.listAssignedCourseIds(prisma, actor.id),
   ]);
   if (query.cohortId) {
     if (!assignedCohortIds.includes(query.cohortId)) {

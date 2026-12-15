@@ -35,8 +35,25 @@ async function assertCanManageAllCohorts(actor: Actor, cohortIds: string[]) {
 export async function createLiveSessionService(
   actor: Actor,
   input: CreateLiveSessionInput,
-) {
+ ) {
   await assertCanManageAllCohorts(actor, input.cohortIds);
+  if (actor.role === "instructor") {
+    if (input.hostId && input.hostId !== actor.id) {
+      throw forbidden("Instructors can only host sessions under their own account");
+    }
+    if (input.meetingAccountId) {
+      throw forbidden("Meeting account assignment is managed by administrators");
+    }
+    if (input.listedPublicly) {
+      throw forbidden("Only administrators can publish sessions to public discovery");
+    }
+    if (input.courseId) {
+      const linkedCohortIds = await repo.listCohortIdsForCourse(prisma, input.courseId, input.cohortIds);
+      if (linkedCohortIds.length !== new Set(input.cohortIds).size) {
+        throw forbidden("The selected course must be assigned to every selected cohort");
+      }
+    }
+  }
   const session = await commands.createLiveSessionCommand(actor, input);
   try {
     await commands.notifySessionScheduled(session.id, session.title);
@@ -55,6 +72,17 @@ export async function updateLiveSessionService(
   if (!existing) throw notFound("Live session not found");
   const cohortIds = existing.cohorts.map((c) => c.cohortId);
   await assertCanManageAllCohorts(actor, cohortIds);
+  if (actor.role === "instructor") {
+    if (input.hostId !== undefined && input.hostId !== actor.id) {
+      throw forbidden("Instructors cannot reassign session hosts");
+    }
+    if (input.meetingAccountId !== undefined) {
+      throw forbidden("Meeting account assignment is managed by administrators");
+    }
+    if (input.listedPublicly === true) {
+      throw forbidden("Only administrators can publish sessions to public discovery");
+    }
+  }
   return commands.updateLiveSessionCommand(actor, id, input);
 }
 

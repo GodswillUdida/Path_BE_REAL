@@ -392,6 +392,7 @@ export async function listAdmin(
     status?: AnnouncementStatus;
     cohortId?: string;
     restrictToCohortIds?: string[];
+    restrictToCourseIds?: string[];
     instructorScoped?: boolean;
     pinnedOnly?: boolean;
   },
@@ -402,11 +403,16 @@ export async function listAdmin(
   if (opts.cohortId) {
     and.push({ targets: { some: { cohortId: opts.cohortId } } });
   }
-  if (opts.instructorScoped && opts.restrictToCohortIds) {
-    if (opts.restrictToCohortIds.length === 0) return { rows: [], total: 0 };
-    and.push({
-      targets: { some: { cohortId: { in: opts.restrictToCohortIds } } },
-    });
+  if (opts.instructorScoped) {
+    const assignmentTargets: Prisma.AnnouncementWhereInput[] = [];
+    if (opts.restrictToCohortIds?.length) {
+      assignmentTargets.push({ targets: { some: { cohortId: { in: opts.restrictToCohortIds } } } });
+    }
+    if (opts.restrictToCourseIds?.length) {
+      assignmentTargets.push({ targets: { some: { courseId: { in: opts.restrictToCourseIds } } } });
+    }
+    if (assignmentTargets.length === 0) return { rows: [], total: 0 };
+    and.push({ OR: assignmentTargets });
   }
   const where: Prisma.AnnouncementWhereInput = { AND: and };
   const [rows, total] = await Promise.all([

@@ -174,3 +174,12 @@ export async function listInstructorCohortIds(db: Db, userId: string): Promise<s
   });
   return rows.map((row) => row.cohortId);
 }
+
+/** Cohort IDs in which a course is actually scheduled for delivery. */
+export async function listCohortIdsForCourse(db: Db, courseId: string, cohortIds: string[]): Promise<string[]> {
+  const rows = await db.cohortCourse.findMany({
+    where: { courseId, cohortId: { in: cohortIds } },
+    select: { cohortId: true },
+  });
+  return rows.map((row) => row.cohortId);
+}

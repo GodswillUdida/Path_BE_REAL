@@ -123,6 +123,7 @@ export async function listSessions(
     take: number;
     status?: LiveSessionStatus;
     cohortId?: string;
+    cohortIds?: string[];
     upcomingOnly?: boolean;
     now?: Date;
   },
@@ -132,7 +133,9 @@ export async function listSessions(
     ...(opts.status ? { status: opts.status } : {}),
     ...(opts.cohortId
       ? { cohorts: { some: { cohortId: opts.cohortId } } }
-      : {}),
+      : opts.cohortIds
+        ? { cohorts: { some: { cohortId: { in: opts.cohortIds } } } }
+        : {}),
     ...(opts.upcomingOnly
       ? { startsAt: { gte: now }, status: { in: ["SCHEDULED", "LIVE"] } }
       : {}),
@@ -160,4 +163,14 @@ export async function listCohortIdsForSession(
     select: { cohortId: true },
   });
   return rows.map((r) => r.cohortId);
+}
+
+
+/** Assigned cohort scope for instructor live-session listings. */
+export async function listInstructorCohortIds(db: Db, userId: string): Promise<string[]> {
+  const rows = await db.cohortInstructor.findMany({
+    where: { userId, cohort: { deletedAt: null } },
+    select: { cohortId: true },
+  });
+  return rows.map((row) => row.cohortId);
 }

@@ -35,6 +35,7 @@ import progresessRoutes from "./modules/progress/progress.routes";
 import certificateRoutes from "./modules/certificate/certificate.routes";
 import intakeRoutes from "./modules/intake/intake.routes";
 import { studentRoutes } from "./modules/student/student.routes";
+import instructorRoutes from "./modules/instructor/instructor.routes";
 import { cohortAdminRouter, cohortPublicRouter } from "./modules/cohort/cohort.routes";
 import { bunnyWebhookController } from "./modules/topic/topic.controller";
 import { redisHealthCheck } from "./lib/queues/redis-health";
@@ -123,6 +124,7 @@ app.use(`${API_PREFIX}/progress`, progresessRoutes);
 app.use(`${API_PREFIX}/certificate`, certificateRoutes);
 app.use(`${API_PREFIX}/intake`, intakeRoutes);
 app.use(`${API_PREFIX}/students`, studentRoutes);
+app.use(`${API_PREFIX}/instructor`, instructorRoutes);
 app.use(`${API_PREFIX}/cohorts`, cohortPublicRouter);
 app.use(`${API_PREFIX}/admin/cohorts`, cohortAdminRouter);
 

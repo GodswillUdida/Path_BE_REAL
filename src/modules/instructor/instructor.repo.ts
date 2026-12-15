@@ -254,6 +254,25 @@ export async function listAssignedSessions(db: Db, userId: string, q: { skip: nu
   return { rows, total };
 }
 
+
+export async function findAssignedSession(db: Db, userId: string, sessionId: string) {
+  return db.liveSession.findFirst({
+    where: {
+      id: sessionId,
+      cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } },
+    },
+    select: {
+      id: true, title: true, description: true, startsAt: true, endsAt: true,
+      provider: true, status: true, deliveryMode: true, attendanceEnabled: true,
+      qrAttendanceEnabled: true, joinUrl: true, passcode: true, fallbackJoinUrl: true,
+      recordingUrl: true,
+      course: { select: { id: true, title: true, code: true } },
+      cohorts: { select: { cohort: { select: { id: true, name: true, status: true } } } },
+      _count: { select: { attendances: true } },
+    },
+  });
+}
+
 export async function getDashboard(db: Db, userId: string) {
   const cohortWhere: Prisma.CohortWhereInput = { deletedAt: null, instructors: { some: { userId } } };
   const [assignedCourses, assignedCohorts, activeStudents, upcomingSessions, completedSessions, pendingSessions, upcoming] = await Promise.all([

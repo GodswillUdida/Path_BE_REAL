@@ -67,6 +67,12 @@ export const student = asyncHandler(async (req: Request, res: Response) => {
   res.status(200).json({ success: true, data });
 });
 
+export const session = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = idParamSchema.parse(req.params);
+  const data = await service.getSession(requireActor(req), id);
+  res.status(200).json({ success: true, data });
+});
+
 export const sessions = asyncHandler(async (req: Request, res: Response) => {
   const result = await service.listSessions(requireActor(req), listSessionsQuerySchema.parse(req.query));
   res.status(200).json({ success: true, data: result.data, meta: result.meta });

@@ -25,15 +25,20 @@ function isStaff(role: string) {
 async function assertCanManageTargets(
   actor: Actor,
   cohortIds: string[],
+  courseIds: string[] = [],
 ): Promise<void> {
   if (isStaff(actor.role)) return;
-  if (cohortIds.length === 0) {
-    throw forbidden(
-      "Only admin can create or manage non-cohort-targeted announcements",
-    );
+  if (cohortIds.length === 0 && courseIds.length === 0) {
+    throw forbidden("Only admin can create or manage non-targeted announcements");
   }
   for (const cohortId of cohortIds) {
     await requireCohortManage(prisma, actor, cohortId);
+  }
+  if (courseIds.length > 0) {
+    const assignedCourseIds = await repo.listAssignedCourseIds(prisma, actor.id, courseIds);
+    if (assignedCourseIds.length !== new Set(courseIds).size) {
+      throw forbidden("You can only target courses assigned to you or your assigned cohorts");
+    }
   }
 }
 
@@ -43,7 +48,10 @@ async function assertCanManageExisting(actor: Actor, id: string) {
   const cohortIds = existing.targets
     .map((t) => t.cohortId)
     .filter((x): x is string => !!x);
-  await assertCanManageTargets(actor, cohortIds);
+  const courseIds = existing.targets
+    .map((t) => t.courseId)
+    .filter((x): x is string => !!x);
+  await assertCanManageTargets(actor, cohortIds, courseIds);
   return existing;
 }
 
@@ -51,7 +59,7 @@ export async function createAnnouncementService(
   actor: Actor,
   input: CreateAnnouncementInput,
 ) {
-  await assertCanManageTargets(actor, input.cohortIds ?? []);
+  await assertCanManageTargets(actor, input.cohortIds ?? [], input.courseIds ?? []);
   return commands.createAnnouncementCommand(actor, input);
 }
 
@@ -107,15 +115,12 @@ export async function getAnnouncementService(
   const cohortIds = existing.targets
     .map((t) => t.cohortId)
     .filter((x): x is string => !!x);
-  if (actor.role === "instructor" && cohortIds.length > 0) {
-    for (const cohortId of cohortIds) {
-      try {
-        await requireCohortManage(prisma, actor, cohortId);
-        return existing;
-      } catch {
-        // continue
-      }
-    }
+  const courseIds = existing.targets
+    .map((t) => t.courseId)
+    .filter((x): x is string => !!x);
+  if (actor.role === "instructor" && (cohortIds.length > 0 || courseIds.length > 0)) {
+    await assertCanManageTargets(actor, cohortIds, courseIds);
+    return existing;
   }
 
   if (existing.status !== "PUBLISHED") throw notFound("Announcement not found");

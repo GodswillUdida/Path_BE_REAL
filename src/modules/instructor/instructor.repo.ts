@@ -1,4 +1,4 @@
-import type { PrismaClient, Prisma } from "@prisma/client";
+import type { PrismaClient, Prisma, LiveSessionStatus } from "@prisma/client";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -90,7 +90,7 @@ export async function findAssignedCourse(db: Db, userId: string, courseId: strin
           totalDurationSeconds: true,
           topics: {
             where: { deletedAt: null },
-            select: { id: true, title: true, position: true, durationSeconds: true, type: true },
+            select: { id: true, title: true, position: true, durationSeconds: true },
             orderBy: { position: "asc" },
           },
         },
@@ -196,17 +196,17 @@ export async function findAssignedStudent(db: Db, instructorId: string, studentI
       id: studentId,
       deletedAt: null,
       OR: [
-        { cohortMemberships: { some: { cohort: { instructors: { some: { userId: instructorId } } } } },
+        { studentProfile: { is: { cohortMemberships: { some: { cohort: { instructors: { some: { userId: instructorId } } } } } } },
         { enrollments: { some: { course: { instructorId } } } },
       ],
     },
     select: {
       id: true, name: true, email: true, phone: true, profileImage: true, createdAt: true,
       studentProfile: { select: { id: true, studentCode: true, status: true, registrationSource: true, registeredAt: true } },
-      cohortMemberships: {
+      studentProfile: { select: { id: true, studentCode: true, status: true, registrationSource: true, registeredAt: true, cohortMemberships: {
         where: { cohort: { instructors: { some: { userId: instructorId } } } },
         select: { id: true, status: true, joinedAt: true, expiresAt: true, cohort: { select: { id: true, name: true, status: true } } },
-      },
+      } } },
       enrollments: {
         where: { course: { instructorId } },
         select: { id: true, status: true, source: true, startedAt: true, expiresAt: true, progressPercentage: true, course: { select: { id: true, title: true, code: true } } },
@@ -215,10 +215,10 @@ export async function findAssignedStudent(db: Db, instructorId: string, studentI
   });
 }
 
-export async function listAssignedSessions(db: Db, userId: string, q: { skip: number; take: number; from?: Date; to?: Date; status?: string }) {
+export async function listAssignedSessions(db: Db, userId: string, q: { skip: number; take: number; from?: Date; to?: Date; status?: LiveSessionStatus }) {
   const where: Prisma.LiveSessionWhereInput = {
     cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } },
-    ...(q.status ? { status: q.status as Prisma.EnumLiveSessionStatusFilter["equals"] } : {}),
+    ...(q.status ? { status: q.status } : {}),
     ...(q.from || q.to ? { startsAt: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) } } : {}),
   };
   const [rows, total] = await Promise.all([

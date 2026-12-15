@@ -19,5 +19,6 @@ router.get("/cohorts/:id/students", controller.cohortStudents);
 router.get("/cohorts/:id", controller.cohort);
 router.get("/students/:studentId", controller.student);
 router.get("/sessions", controller.sessions);
+router.get("/sessions/:id", controller.session);
 
 export default router;

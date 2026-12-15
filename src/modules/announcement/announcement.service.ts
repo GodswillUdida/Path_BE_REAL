@@ -188,21 +188,31 @@ export async function listAnnouncementsAdminService(
     };
   }
 
-  const assigned = await repo.listAssignedCohortIds(prisma, actor.id);
+  const [assignedCohortIds, assignedCourseIds] = await Promise.all([
+    repo.listAssignedCohortIds(prisma, actor.id),
+    repo.listAssignedCourseIds(prisma, actor.id, (await prisma.course.findMany({
+      where: { deletedAt: null, OR: [
+        { instructorId: actor.id },
+        { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId: actor.id } } } } } },
+      ] },
+      select: { id: true },
+    })).map((course) => course.id)),
+  ]);
   if (query.cohortId) {
-    if (!assigned.includes(query.cohortId)) {
+    if (!assignedCohortIds.includes(query.cohortId)) {
       throw forbidden("You are not assigned to this cohort");
     }
     await requireCohortManage(prisma, actor, query.cohortId);
   }
 
-  const restrictTo = query.cohortId ? [query.cohortId] : assigned;
+  const restrictToCohortIds = query.cohortId ? [query.cohortId] : assignedCohortIds;
   const { rows, total } = await repo.listAdmin(prisma, {
     skip,
     take: query.limit,
     status: query.status,
     cohortId: query.cohortId,
-    restrictToCohortIds: restrictTo,
+    restrictToCohortIds,
+    restrictToCourseIds: assignedCourseIds,
     instructorScoped: true,
     pinnedOnly: query.pinnedOnly,
   });

@@ -541,11 +541,11 @@ export async function listExpiredPublishingIds(db: Db, take = 50) {
 
 
 /** Returns only course targets the instructor is assigned to directly or through an assigned cohort. */
-export async function listAssignedCourseIds(db: Db, instructorUserId: string, courseIds: string[]): Promise<string[]> {
-  if (courseIds.length === 0) return [];
+export async function listAssignedCourseIds(db: Db, instructorUserId: string, courseIds?: string[]): Promise<string[]> {
+  if (courseIds && courseIds.length === 0) return [];
   const rows = await db.course.findMany({
     where: {
-      id: { in: courseIds },
+      ...(courseIds ? { id: { in: courseIds } } : {}),
       deletedAt: null,
       OR: [
         { instructorId: instructorUserId },

@@ -59,6 +59,9 @@ export async function createAnnouncementService(
   actor: Actor,
   input: CreateAnnouncementInput,
 ) {
+  if (!isStaff(actor.role) && input.audience === "ALL_STUDENTS") {
+    throw forbidden("Instructors can only publish targeted announcements");
+  }
   await assertCanManageTargets(actor, input.cohortIds ?? [], input.courseIds ?? []);
   return commands.createAnnouncementCommand(actor, input);
 }

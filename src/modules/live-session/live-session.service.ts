@@ -151,6 +151,8 @@ export async function listLiveSessionsService(
   actor: Actor,
   query: ListLiveSessionsQuery,
 ) {
+  let instructorCohortIds: string[] | undefined;
+
   if (query.cohortId) {
     if (!isStaff(actor.role)) {
       try {
@@ -159,7 +161,20 @@ export async function listLiveSessionsService(
         await requireCohortManage(prisma, actor, query.cohortId);
       }
     }
-  } else if (!isStaff(actor.role) && actor.role !== "instructor") {
+  } else if (actor.role === "instructor") {
+    instructorCohortIds = await repo.listInstructorCohortIds(prisma, actor.id);
+    if (instructorCohortIds.length === 0) {
+      return {
+        data: [],
+        meta: {
+          page: query.page,
+          limit: query.limit,
+          total: 0,
+          totalPages: 0,
+        },
+      };
+    }
+  } else if (!isStaff(actor.role)) {
     throw forbidden("cohortId is required for non-staff listing");
   }
 
@@ -169,6 +184,7 @@ export async function listLiveSessionsService(
     take: query.limit,
     status: query.status,
     cohortId: query.cohortId,
+    cohortIds: instructorCohortIds,
     upcomingOnly: query.upcomingOnly,
   });
   return {

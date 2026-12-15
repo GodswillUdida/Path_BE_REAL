@@ -87,6 +87,12 @@ export async function listSessions(actor: Actor, query: ListSessionsQuery) {
   return { data: result.rows, meta: pageMeta(query.page, query.limit, result.total) };
 }
 
+export async function getSession(actor: Actor, sessionId: string) {
+  const session = await repo.findAssignedSession(prisma, actor.id, sessionId);
+  if (!session) throw notFound("Live session not found");
+  return session;
+}
+
 export async function getDashboard(actor: Actor) {
   return repo.getDashboard(prisma, actor.id);
 }

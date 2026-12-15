@@ -267,7 +267,7 @@ export async function listAssignedSessions(db: Db, userId: string, q: { skip: nu
       where,
       select: {
         id: true, title: true, description: true, startsAt: true, endsAt: true, provider: true, status: true,
-        deliveryMode: true, attendanceEnabled: true, joinUrl: true, passcode: true, fallbackJoinUrl: true,
+        deliveryMode: true, attendanceEnabled: true, joinUrl: true, fallbackJoinUrl: true,
         course: { select: { id: true, title: true, code: true } },
         cohorts: { select: { cohort: { select: { id: true, name: true } } } },
       },

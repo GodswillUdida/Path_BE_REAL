@@ -118,11 +118,11 @@ export async function getAnnouncementService(
   const cohortIds = existing.targets
     .map((t) => t.cohortId)
     .filter((x): x is string => !!x);
-  const courseIds = existing.targets
+  const instructorCourseIds = existing.targets
     .map((t) => t.courseId)
     .filter((x): x is string => !!x);
-  if (actor.role === "instructor" && (cohortIds.length > 0 || courseIds.length > 0)) {
-    await assertCanManageTargets(actor, cohortIds, courseIds);
+  if (actor.role === "instructor" && (cohortIds.length > 0 || instructorCourseIds.length > 0)) {
+    await assertCanManageTargets(actor, cohortIds, instructorCourseIds);
     return existing;
   }
 

@@ -63,14 +63,16 @@ export async function listAssignedCourses(
 ) {
   const where: Prisma.CourseWhereInput = {
     deletedAt: null,
-    OR: [
-      { instructorId: userId },
-      { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
+    AND: [
+      { OR: [
+        { instructorId: userId },
+        { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
+      ] },
+      ...(q.search ? [{ OR: [
+        { title: { contains: q.search, mode: "insensitive" as const } },
+        { code: { contains: q.search, mode: "insensitive" as const } },
+      ] }] : []),
     ],
-    ...(q.search ? { OR: [
-      { title: { contains: q.search, mode: "insensitive" } },
-      { code: { contains: q.search, mode: "insensitive" } },
-    ] } : {}),
   };
   const [rows, total] = await Promise.all([
     db.course.findMany({ where, select: courseSummarySelect, orderBy: { title: "asc" }, skip: q.skip, take: q.take }),
@@ -179,14 +181,16 @@ export async function listCourseStudents(
       { instructorId: userId },
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
     ] },
-    OR: [
-      { course: { instructorId: userId } },
-      { user: { studentProfile: { is: { cohortMemberships: { some: { cohort: { instructors: { some: { userId } }, courses: { some: { courseId } } } } } } } },
+    AND: [
+      { OR: [
+        { course: { instructorId: userId } },
+        { user: { studentProfile: { is: { cohortMemberships: { some: { cohort: { instructors: { some: { userId } }, courses: { some: { courseId } } } } } } } },
+      ] },
+      ...(q.search ? [{ user: { OR: [
+        { name: { contains: q.search, mode: "insensitive" as const } },
+        { email: { contains: q.search, mode: "insensitive" as const } },
+      ] } }] : []),
     ],
-    ...(q.search ? { user: { OR: [
-      { name: { contains: q.search, mode: "insensitive" } },
-      { email: { contains: q.search, mode: "insensitive" } },
-    ] } } : {}),
   };
   const [rows, total] = await Promise.all([
     db.enrollment.findMany({

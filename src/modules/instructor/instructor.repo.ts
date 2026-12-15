@@ -249,7 +249,10 @@ export async function findAssignedStudent(db: Db, instructorId: string, studentI
         select: { id: true, status: true, joinedAt: true, expiresAt: true, cohort: { select: { id: true, name: true, status: true } } },
       } } },
       enrollments: {
-        where: { course: { instructorId } },
+        where: { OR: [
+          { course: { instructorId } },
+          { cohort: { instructors: { some: { userId: instructorId } } } },
+        ] },
         select: { id: true, status: true, source: true, startedAt: true, expiresAt: true, progressPercentage: true, course: { select: { id: true, title: true, code: true } } },
       },
     },

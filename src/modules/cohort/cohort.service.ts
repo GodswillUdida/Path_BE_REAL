@@ -574,11 +574,9 @@ export async function grantMemberService(
         throw conflict("Cohort is at capacity", { code: "COHORT_FULL" });
       }
     }
-    const member = await repo.createMember(tx, {
+    const member = await repo.createAdminMember(tx, {
       cohortId,
       userId: input.userId,
-      status: "ACTIVE",
-      source: "ADMIN",
       expiresAt,
     });
     await repo.writeAudit(tx, {
@@ -634,6 +632,12 @@ async function changeMemberStatus(
     });
     return updated;
   });
+}
+
+export async function getCohortMemberService(memberId: string) {
+  const member = await repo.findMemberById(prisma, memberId);
+  if (!member) throw notFound("Membership not found");
+  return member;
 }
 
 export async function suspendMemberService(actor: Actor, memberId: string, reason?: string) {
@@ -747,7 +751,7 @@ export async function addInstructorService(actor: Actor, cohortId: string, userI
       throw badRequest("User must have instructor (or admin) role", { code: "INVALID_INSTRUCTOR_ROLE" });
     }
     try {
-      const row = await repo.addInstructor(tx, cohortId, userId);
+      const row = await repo.assignInstructor(tx, cohortId, userId);
       await repo.writeAudit(tx, {
         adminId: actor.id,
         action: "COHORT_INSTRUCTOR_ADDED",

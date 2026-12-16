@@ -161,7 +161,7 @@ export const listMembers = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const getMember = asyncHandler(async (req: Request, res: Response) => {
-  const data = await svc.getMemberService(req.params.memberId as string);
+  const data = await svc.getCohortMemberService(req.params.memberId as string);
   res.status(200).json({ success: true, data });
 });
 
@@ -196,7 +196,7 @@ export const completeMember = asyncHandler(async (req: Request, res: Response) =
 export const assignInstructor = asyncHandler(async (req: Request, res: Response) => {
   const actor = requireActor(req);
   const { userId } = assignInstructorSchema.parse(req.body);
-  const data = await svc.assignInstructorService(actor, req.params.id as string, userId);
+  const data = await svc.addInstructorService(actor, req.params.id as string, userId);
   res.status(201).json({ success: true, data });
 });
 

@@ -142,6 +142,9 @@ export async function listSessionAttendance(db: Db, sessionId: string) {
   return db.liveSessionAttendance.findMany({
     where: { sessionId },
     orderBy: { userId: "asc" },
+    include: {
+      user: { select: { id: true, name: true, email: true, profileImage: true } },
+    },
   });
 }
 

@@ -77,39 +77,39 @@ export async function ensureOfficialCohortAttempt(
     return { id: existing.id, created: false, status: existing.status };
   }
 
-  try {
-    const created = await tx.learningAttempt.create({
-      data: {
-        enrollmentId: params.enrollmentId,
-        cohortId: params.cohortId,
-        isLegacy: false,
-        status: "NOT_STARTED",
-      },
-      select: { id: true, status: true },
-    });
-    return { id: created.id, created: true, status: created.status };
-  } catch (err) {
-    // Concurrent activation / seat fulfillment under the unique
-    // (enrollmentId, cohortId) partial index: treat as idempotent hit.
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2002"
-    ) {
-      const raced = await tx.learningAttempt.findFirst({
-        where: {
-          enrollmentId: params.enrollmentId,
-          cohortId: params.cohortId,
-          isLegacy: false,
-        },
-        select: { id: true, status: true },
-        orderBy: { createdAt: "asc" },
-      });
-      if (raced) {
-        return { id: raced.id, created: false, status: raced.status };
-      }
-    }
-    throw err;
+  // createMany(skipDuplicates) handles the unique-index race without
+  // aborting the surrounding PostgreSQL transaction. Catching P2002 from
+  // create() and querying again inside the same transaction is unsafe:
+  // PostgreSQL marks that transaction as failed after the constraint error.
+  const result = await tx.learningAttempt.createMany({
+    data: [{
+      enrollmentId: params.enrollmentId,
+      cohortId: params.cohortId,
+      isLegacy: false,
+      status: "NOT_STARTED",
+    }],
+    skipDuplicates: true,
+  });
+
+  const attempt = await tx.learningAttempt.findFirst({
+    where: {
+      enrollmentId: params.enrollmentId,
+      cohortId: params.cohortId,
+      isLegacy: false,
+    },
+    select: { id: true, status: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (!attempt) {
+    throw new Error("Unable to resolve the official cohort learning attempt");
   }
+
+  return {
+    id: attempt.id,
+    created: result.count === 1,
+    status: attempt.status,
+  };
 }
 
 /**

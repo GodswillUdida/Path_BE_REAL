@@ -123,7 +123,7 @@ export async function canAccessLiveSession(
 
   // Live sessions are cohort-scoped via LiveSessionCohort when present.
   const links = await db.liveSessionCohort.findMany({
-    where: { liveSessionId },
+    where: { sessionId: liveSessionId },
     select: { cohortId: true },
   });
   if (links.length === 0) {

@@ -582,6 +582,13 @@ export const handleBunnyWebhook = async (payload: {
   VideoGuid: string;
   Status: number;
 }): Promise<void> => {
+  if (!Number.isFinite(Number(LIBRARY_ID)) || payload.VideoLibraryId !== Number(LIBRARY_ID)) {
+    logger.warn("Ignoring Bunny webhook for an unexpected video library", {
+      receivedLibraryId: payload.VideoLibraryId,
+    });
+    return;
+  }
+
   const videoGuid = payload.VideoGuid;
   const bunnyStatus = payload.Status as BunnyStatus;
 

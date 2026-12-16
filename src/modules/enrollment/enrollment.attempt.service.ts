@@ -292,9 +292,10 @@ export async function backfillLegacyAttempts(batchSize = 100): Promise<{
           progressLinked += r.count;
         }
 
-        if (e.certificate && !e.certificate.attemptId) {
+        for (const certificate of e.certificate) {
+          if (certificate.attemptId) continue;
           await tx.certificate.update({
-            where: { id: e.certificate.id },
+            where: { id: certificate.id },
             data: { attemptId },
           });
           certificatesLinked++;

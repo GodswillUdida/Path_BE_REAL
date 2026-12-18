@@ -5,7 +5,10 @@ export interface GoogleProfile {
   displayName?: string;
   emails?: Array<{ value: string; verified?: boolean }>;
   photos?: Array<{ value: string }>;
-  _json?: {\n    email?: string;\n    email_verified?: boolean;\n  };
+  _json?: {
+    email?: string;
+    email_verified?: boolean;
+  };
 }
 
 export interface AuthTokens {

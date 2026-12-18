@@ -4,31 +4,48 @@ import { CohortMemberStatus, CohortStatus } from "@prisma/client";
 const uuid = z.string().uuid();
 const nonEmpty = z.string().trim().min(1).max(200);
 
+// Keep the reusable object shape separate from cross-field refinements.
+// Zod 4 requires .partial() to run before .refine() on an object schema.
+const cohortFields = {
+  name: nonEmpty,
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(120)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case")
+    .optional(),
+  description: z.string().trim().max(5000).optional().nullable(),
+  centre: z.string().trim().max(200).optional().nullable(),
+  startsAt: z.coerce.date().optional().nullable(),
+  endsAt: z.coerce.date().optional().nullable(),
+  capacity: z.number().int().positive().optional().nullable(),
+};
+
+function hasValidCohortDateRange(data: {
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+}): boolean {
+  return !data.startsAt || !data.endsAt || data.endsAt >= data.startsAt;
+}
+
 export const createCohortSchema = z
-  .object({
-    name: nonEmpty,
-    slug: z
-      .string()
-      .trim()
-      .min(2)
-      .max(120)
-      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case")
-      .optional(),
-    description: z.string().trim().max(5000).optional().nullable(),
-    centre: z.string().trim().max(200).optional().nullable(),
-    startsAt: z.coerce.date().optional().nullable(),
-    endsAt: z.coerce.date().optional().nullable(),
-    capacity: z.number().int().positive().optional().nullable(),
-  })
-  .refine((d) => !d.startsAt || !d.endsAt || d.endsAt >= d.startsAt, {
+  .object(cohortFields)
+  .refine(hasValidCohortDateRange, {
     message: "endsAt must be on or after startsAt",
     path: ["endsAt"],
   });
 
-export const updateCohortSchema = createCohortSchema.partial().refine(
-  (d) => Object.keys(d).length > 0,
-  { message: "At least one field is required" },
-);
+export const updateCohortSchema = z
+  .object(cohortFields)
+  .partial()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field is required",
+  })
+  .refine(hasValidCohortDateRange, {
+    message: "endsAt must be on or after startsAt",
+    path: ["endsAt"],
+  });
 
 export const transitionCohortSchema = z.object({
   status: z.enum([
@@ -58,27 +75,43 @@ export const addCohortCourseSchema = z.object({
   courseId: uuid,
 });
 
+// As above, apply partiality to the plain object before adding refinements.
+const cohortOfferFields = {
+  name: nonEmpty,
+  price: z.coerce.number().nonnegative(),
+  currency: z.string().trim().length(3).default("NGN"),
+  includesCourseAccess: z.boolean().default(true),
+  bonusDays: z.number().int().min(0).max(3650).default(0),
+  opensAt: z.coerce.date().optional().nullable(),
+  closesAt: z.coerce.date().optional().nullable(),
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+};
+
+function hasValidOfferDateRange(data: {
+  opensAt?: Date | null;
+  closesAt?: Date | null;
+}): boolean {
+  return !data.opensAt || !data.closesAt || data.closesAt >= data.opensAt;
+}
+
 export const createCohortOfferSchema = z
-  .object({
-    name: nonEmpty,
-    price: z.coerce.number().nonnegative(),
-    currency: z.string().trim().length(3).default("NGN"),
-    includesCourseAccess: z.boolean().default(true),
-    bonusDays: z.number().int().min(0).max(3650).default(0),
-    opensAt: z.coerce.date().optional().nullable(),
-    closesAt: z.coerce.date().optional().nullable(),
-    isActive: z.boolean().default(true),
-    sortOrder: z.number().int().default(0),
-  })
-  .refine((d) => !d.opensAt || !d.closesAt || d.closesAt >= d.opensAt, {
+  .object(cohortOfferFields)
+  .refine(hasValidOfferDateRange, {
     message: "closesAt must be on or after opensAt",
     path: ["closesAt"],
   });
 
-export const updateCohortOfferSchema = createCohortOfferSchema.partial().refine(
-  (d) => Object.keys(d).length > 0,
-  { message: "At least one field is required" },
-);
+export const updateCohortOfferSchema = z
+  .object(cohortOfferFields)
+  .partial()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field is required",
+  })
+  .refine(hasValidOfferDateRange, {
+    message: "closesAt must be on or after opensAt",
+    path: ["closesAt"],
+  });
 
 export const grantMemberSchema = z.object({
   userId: uuid,

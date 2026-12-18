@@ -87,22 +87,22 @@ export function extractMeta(req: Request): {
   };
 }
 
+export function setAuthCookies(res: Response, result: AuthResult): void {
+  res.cookie(ACCESS_COOKIE_NAME, result.tokens.accessToken, ACCESS_COOKIE_OPTIONS);
+  res.cookie(REFRESH_COOKIE_NAME, result.tokens.refreshToken, REFRESH_COOKIE_OPTIONS);
+}
+
 export function issueTokens(
   res: Response,
   result: AuthResult,
   statusCode = 200,
   extra: Record<string, unknown> = {},
 ) {
-  const accessToken = result.tokens.accessToken;
-  const refreshToken = result.tokens.refreshToken;
-
-  res.cookie(ACCESS_COOKIE_NAME, accessToken, ACCESS_COOKIE_OPTIONS);
-  res.cookie(REFRESH_COOKIE_NAME, refreshToken, REFRESH_COOKIE_OPTIONS);
+  setAuthCookies(res, result);
 
   return res.status(statusCode).json({
     ...extra,
     success: true,
-    // accessToken: result.tokens.accessToken,
     user: result.user,
   });
 }

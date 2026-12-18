@@ -19,6 +19,7 @@ import {
   extractMeta,
   issueTokens,
   REFRESH_COOKIE_NAME,
+  setAuthCookies,
 } from "./config";
 import { GoogleProfile } from "./types";
 
@@ -54,10 +55,21 @@ export const googleCallbackController = asyncHandler(async (req, res) => {
     extractMeta(req),
   );
 
-  issueTokens(res, result);
+  // OAuth is a browser navigation, not an API JSON response. Set the
+  // session cookies without ending the response, then send the user to the
+  // correct workspace.
+  setAuthCookies(res, result);
+
+  const dashboardPath =
+    result.user.role === "admin" || result.user.role === "superadmin"
+      ? "/admin"
+      : result.user.role === "instructor"
+        ? "/instructor"
+        : "/dashboard";
 
   return res.redirect(
-    `${process.env.FRONTEND_URL}/auth/callback?status=success`,
+    302,
+    new URL(dashboardPath, process.env.FRONTEND_URL).toString(),
   );
 });
 

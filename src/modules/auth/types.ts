@@ -3,12 +3,9 @@ import { Role, StudentRegistrationSource } from "@prisma/client";
 export interface GoogleProfile {
   id: string; // Google's unique user ID
   displayName?: string;
-  emails: Array<{ value: string; verified: boolean }>;
+  emails?: Array<{ value: string; verified?: boolean }>;
   photos?: Array<{ value: string }>;
-  _json: {
-    email?: string;
-    email_verified: boolean;
-  };
+  _json?: {\n    email?: string;\n    email_verified?: boolean;\n  };
 }
 
 export interface AuthTokens {

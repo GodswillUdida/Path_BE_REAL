@@ -5,10 +5,13 @@ import { envConfig } from "@/config/envConfig";
 /**
  * Google OAuth strategy.
  *
- * Keep this layer responsible only for obtaining Google's verified profile.
- * Account lookup/linking, email verification policy, and session creation live
- * in auth.service.ts + auth.repo.ts. Duplicating user writes here caused the
- * callback to pass a database User to processGoogleOAuth instead of Profile.
+ * Passport's VerifyCallback is typed against the application's Express.User
+ * (the JWT-authenticated user shape). In this OAuth flow, however, the value
+ * deliberately stored in req.user is Google's Profile; googleCallbackController
+ * consumes it as GoogleProfile and passes it to the auth service.
+ *
+ * Keep this one unavoidable type boundary explicit. Do not cast the profile
+ * into an application User or perform account/session writes in this strategy.
  */
 export function configureGoogleStrategy(): void {
   passport.use(
@@ -25,9 +28,9 @@ export function configureGoogleStrategy(): void {
         profile: Profile,
         done: VerifyCallback,
       ) => {
-        // Preserve the actual Google profile. The auth service validates the
-        // email and performs the single, transactional account-linking flow.
-        done(null, profile);
+        // Passport's declaration models req.user as Express.User, but the
+        // runtime value here is intentionally the provider profile.
+        done(null, profile as unknown as Express.User);
       },
     ),
   );

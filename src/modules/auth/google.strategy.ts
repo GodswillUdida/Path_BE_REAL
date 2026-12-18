@@ -1,5 +1,5 @@
 import { Strategy as GoogleStrategy, type Profile, type VerifyCallback } from "passport-google-oauth20";
-import passport from "passport";
+const passport = require("passport");
 import { envConfig } from "@/config/envConfig";
 
 /**

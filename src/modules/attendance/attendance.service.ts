@@ -42,16 +42,19 @@ async function assertSessionManage(actor: Actor, sessionId: string) {
   const session = await repo.findSessionForAttendance(prisma, sessionId);
   if (!session) throw notFound("Live session not found");
   if (isStaff(actor.role)) return session;
-  if (session.hostId === actor.id) return session;
-  for (const c of session.cohorts) {
-    try {
-      await requireCohortManage(prisma, actor, c.cohortId);
-      return session;
-    } catch {
-      // next
-    }
+
+  // Hosting a session is not an authorization grant. Instructor access is
+  // derived from current cohort assignments, and a multi-cohort session is
+  // manageable only when the instructor is assigned to every linked cohort.
+  if (session.cohorts.length === 0) {
+    throw forbidden("You cannot manage attendance for this session");
   }
-  throw forbidden("You cannot manage attendance for this session");
+
+  for (const cohort of session.cohorts) {
+    await requireCohortManage(prisma, actor, cohort.cohortId);
+  }
+
+  return session;
 }
 
 async function assertEligibleParticipant(

@@ -306,7 +306,9 @@ export async function getDashboard(userId: string, scope: "all" | "assigned" = "
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
     ] }) } }),
     prisma.cohort.count({ where: cohortWhere }),
-    prisma.studentProfile.count({ where: { status: "ACTIVE", cohortMemberships: { some: { status: "ACTIVE", cohort: cohortWhere } } } }),
+    prisma.studentProfile.count({ where: scope === "all"
+      ? { status: "ACTIVE" }
+      : { status: "ACTIVE", cohortMemberships: { some: { status: "ACTIVE", cohort: cohortWhere } } } }),
     prisma.liveSession.count({ where: { cohorts: { some: { cohort: cohortWhere } }, status: { in: ["SCHEDULED", "LIVE"] }, startsAt: { gte: new Date() } } }),
     prisma.liveSession.count({ where: { cohorts: { some: { cohort: cohortWhere } }, status: "ENDED" } }),
     prisma.liveSession.count({ where: { cohorts: { some: { cohort: cohortWhere } }, status: "SCHEDULED" } }),

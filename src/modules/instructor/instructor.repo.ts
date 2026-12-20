@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 
 const courseSummarySelect = {
   id: true,
+  instructorId: true,
   title: true,
   slug: true,
   code: true,

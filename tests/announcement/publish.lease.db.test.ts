@@ -54,7 +54,12 @@ async function createPurchaseEnrollment(
   courseId: string,
   status: "ACTIVE" | "SUSPENDED" = "ACTIVE",
 ) {
-  const pricing = await testPrisma.coursePricing.create({
+  // Reuse the single active 30-day offer required by the pricing partial index.
+  const existingPricing = await testPrisma.coursePricing.findFirst({
+    where: { courseId, accessDurationDays: 30, isActive: true },
+    select: { id: true },
+  });
+  const pricing = existingPricing ?? await testPrisma.coursePricing.create({
     data: {
       courseId,
       name: "Test access",

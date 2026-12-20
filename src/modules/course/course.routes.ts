@@ -108,7 +108,7 @@ router.post(
 router.patch(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia, // same fields as create — thumbnail + optional videoPreview
   ctrl.updateCourseController,
 );
@@ -116,7 +116,7 @@ router.patch(
 router.delete(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   ctrl.deleteCourseController,
 );
 

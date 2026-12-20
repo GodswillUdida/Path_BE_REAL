@@ -66,7 +66,7 @@ router.get(
 router.patch(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   uploadTopicVideo,           // optional — controller tolerates missing files
   enforceResourceSizeLimits,
   ctrl.updateTopicController,
@@ -75,7 +75,7 @@ router.patch(
 router.delete(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   ctrl.deleteTopicController,
 );
 

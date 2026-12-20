@@ -62,7 +62,11 @@ async function seedActiveEnrollment(
       courseId,
       source: "ADMIN_GRANT",
       status: "ACTIVE",
-      startedAt: new Date(),
+      // The database enforces expiresAt > startedAt even for expired access.
+      startedAt:
+        expiresAt && expiresAt <= new Date()
+          ? new Date(expiresAt.getTime() - 30 * 86_400_000)
+          : new Date(),
       expiresAt,
       grantedById,
       grantReason: "test seed",

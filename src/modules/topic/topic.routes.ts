@@ -16,7 +16,7 @@
 import { Router } from "express";
 import * as ctrl from "./topic.controller";
 import { authGuard } from "../../middleware/authGuard";
-import { roleGuard } from "../../middleware/roleGuard";
+import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 import { createTopicRateLimiter } from "../../middleware/Ratelimiter.middleware";
 import {
   enforceResourceSizeLimits,
@@ -24,7 +24,7 @@ import {
 } from "@/config/multer";
 
 const router = Router({ mergeParams: true });
-const staff = roleGuard("admin", "superadmin", "instructor");
+const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module-scoped reads / writes
@@ -41,7 +41,7 @@ router.post(
   "/module/:moduleId",
   createTopicRateLimiter,
   authGuard,
-  staff,
+  staffWrite,
   uploadTopicVideo,           // expects fields: video (1), resources (0..n)
   enforceResourceSizeLimits,
   ctrl.createTopicController,

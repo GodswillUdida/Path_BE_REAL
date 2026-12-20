@@ -27,13 +27,13 @@ r.post("/complete/:id", authGuard, ctrl.completeModuleController);
 r.patch(
   "/:id",
   authGuard,
-  roleGuard("admin", "superadmin", "instructor"),
+  staffWrite,
   ctrl.updateModuleController,
 );
 r.delete(
   "/:id",
   authGuard,
-  roleGuard("admin", "superadmin", "instructor"),
+  staffWrite,
   ctrl.deleteModuleController,
 );
 

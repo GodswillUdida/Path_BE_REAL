@@ -60,9 +60,9 @@ router.get(
 );
 
 // Status transitions — nested under /:id, registered before plain /:id writes
-router.post("/:id/publish", authGuard, staff, ctrl.publishCourseController);
-router.post("/:id/unpublish", authGuard, staff, ctrl.unpublishCourseController);
-router.post("/:id/archive", authGuard, staff, ctrl.archiveCourseController);
+router.post("/:id/publish", authGuard, staffWrite, ctrl.publishCourseController);
+router.post("/:id/unpublish", authGuard, staffWrite, ctrl.unpublishCourseController);
+router.post("/:id/archive", authGuard, staffWrite, ctrl.archiveCourseController);
 
 router.get("/:id", optionalAuth, ctrl.getCourseController);
 
@@ -87,7 +87,7 @@ router.post(
 router.post(
   "/:programId",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia,
   ctrl.createCourseController,
 );

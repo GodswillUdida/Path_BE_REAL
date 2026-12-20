@@ -442,7 +442,11 @@ export async function reviewExcuse(
   requestId: string,
   decision: "APPROVED" | "REJECTED",
   reason?: string,
-) {
+ ) {
+  if (!isStaff(actor.role)) {
+    throw forbidden("Only administrators can review attendance excuse requests");
+  }
+
   const req = await repo.findExcuse(prisma, requestId);
   if (!req) throw notFound("Excuse request not found");
   if (req.status !== "PENDING") throw conflict("Request is not pending");
@@ -527,7 +531,11 @@ export async function reviewCorrection(
   decision: "APPROVED" | "REJECTED",
   newOutcome?: string,
   reason?: string,
-) {
+ ) {
+  if (!isStaff(actor.role)) {
+    throw forbidden("Only administrators can review attendance correction requests");
+  }
+
   const req = await repo.findCorrection(prisma, requestId);
   if (!req) throw notFound("Correction request not found");
   if (req.status !== "PENDING") throw conflict("Request is not pending");

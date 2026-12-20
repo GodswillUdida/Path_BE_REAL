@@ -17,13 +17,17 @@ import {
 import { registerApplicantService } from "../../src/modules/intake/intake.service";
 import type { CreateApplicantInput } from "../../src/modules/intake/intake.types";
 
+let programId: string;
+let courseId: string;
+
 const form = (over: Partial<CreateApplicantInput> = {}): CreateApplicantInput => ({
   fullName: "Ada Obi",
   email: "ada@example.test",
   phone: "08012345678",
   address: "12 Marina Road, Lagos",
   isNewStudent: true,
-  papers: ["Financial Reporting"],
+  programId,
+  papers: [courseId],
   password: "S3curePassw0rd!",
   ...over,
 });
@@ -41,6 +45,31 @@ describe("pending registration (anonymous intake)", () => {
   beforeEach(async () => {
     sent.length = 0;
     await truncateAll();
+
+    const course = await testPrisma.course.create({
+      data: {
+        title: "Financial Reporting",
+        slug: `financial-reporting-${crypto.randomUUID().slice(0, 8)}`,
+        code: `FR-${crypto.randomUUID().slice(0, 6)}`,
+        description: "Intake test course",
+        status: "PUBLISHED",
+      },
+      select: { id: true },
+    });
+    const program = await testPrisma.program.create({
+      data: {
+        title: `Intake Programme ${crypto.randomUUID().slice(0, 8)}`,
+        description: "Intake test programme",
+        slug: `intake-programme-${crypto.randomUUID().slice(0, 8)}`,
+        status: "PUBLISHED",
+      },
+      select: { id: true },
+    });
+    await testPrisma.programCourse.create({
+      data: { programId: program.id, courseId: course.id },
+    });
+    programId = program.id;
+    courseId = course.id;
   });
   afterAll(() => testPrisma.$disconnect());
 

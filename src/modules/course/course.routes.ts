@@ -16,12 +16,14 @@ import { Router } from "express";
 import { authGuard } from "../../middleware/authGuard";
 import { optionalAuth } from "../../middleware/optionalAuth";
 import { roleGuard } from "../../middleware/roleGuard";
+import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 import { uploadCourseMedia } from "../../config/multer";
 import * as ctrl from "./course.controller";
 
 const router = Router({ mergeParams: true });
 
-const staff = roleGuard("admin", "superadmin", "instructor");
+const staffRead = roleGuard("admin", "superadmin", "instructor");
+const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ROUTE ORDERING CONTRACT
@@ -53,7 +55,7 @@ router.get("/slug/:courseSlug", optionalAuth, ctrl.getCourseBySlugController);
 router.get(
   "/:id/analytics",
   authGuard,
-  staff,
+  staffRead,
   ctrl.courseAnalyticsController,
 );
 
@@ -76,7 +78,7 @@ router.get("/:id", optionalAuth, ctrl.getCourseController);
 router.post(
   "/",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia,
   ctrl.createCourseController,
 );

@@ -226,18 +226,20 @@ export async function findAssignedStudent(instructorId: string, studentId: strin
     where: {
       id: studentId,
       deletedAt: null,
-      ...(scope === "all" ? {} : { OR: [
-        {
-          studentProfile: {
-            is: {
-              cohortMemberships: {
-                some: { cohort: { instructors: { some: { userId: instructorId } } } },
+      OR: scope === "all"
+        ? [{ studentProfile: { isNot: null } }, { enrollments: { some: {} } }]
+        : [
+            {
+              studentProfile: {
+                is: {
+                  cohortMemberships: {
+                    some: { cohort: { instructors: { some: { userId: instructorId } } } },
+                  },
+                },
               },
             },
-          },
-        },
-        { enrollments: { some: { course: { instructorId } } } },
-      ] }),
+            { enrollments: { some: { course: { instructorId } } } },
+          ],
     },
     select: {
       id: true, name: true, email: true, phone: true, profileImage: true, createdAt: true,

@@ -46,7 +46,7 @@ export async function getCourse(actor: Actor, courseId: string) {
 }
 
 export async function listCourseStudents(actor: Actor, courseId: string, query: ListQuery) {
-  const course = await repo.findAssignedCourse(actor.id, courseId);
+  const course = await repo.findAssignedCourse(actor.id, courseId, dataScope(actor));
   if (!course) throw notFound("Course not found");
   const result = await repo.listCourseStudents(actor.id, courseId, {
     skip: (query.page - 1) * query.limit, take: query.limit, search: query.search,
@@ -68,7 +68,7 @@ export async function getCohort(actor: Actor, cohortId: string) {
 }
 
 export async function listCohortStudents(actor: Actor, cohortId: string, query: ListCohortStudentsQuery) {
-  const cohort = await repo.findAssignedCohort(actor.id, cohortId);
+  const cohort = await repo.findAssignedCohort(actor.id, cohortId, dataScope(actor));
   if (!cohort) throw notFound("Cohort not found");
   const result = await repo.listCohortStudents(actor.id, cohortId, {
     skip: (query.page - 1) * query.limit, take: query.limit, search: query.search, status: query.status,

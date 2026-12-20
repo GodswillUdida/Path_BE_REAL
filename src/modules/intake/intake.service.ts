@@ -18,7 +18,7 @@ import {
   ListApplicantsQuery,
   ApplicantResponse,
 } from "./intake.types";
-import { badRequest, conflict, unauthorized } from "@/utils/errors";
+import { badRequest, conflict, forbidden, unauthorized } from "@/utils/errors";
 
 import { resolveApplicantPaperSelection } from "./intake.selection";
 import { hashPassword } from "@/utils/hash";
@@ -179,6 +179,13 @@ export const registerApplicantService = async (
     throw badRequest("Application email must match the signed-in account", {
       code: "EMAIL_MISMATCH",
     });
+  }
+
+  // A valid session alone is not proof of mailbox ownership. Only verified
+  // accounts may use the immediate signed-in application path; unverified
+  // applicants must complete the pending-registration email challenge.
+  if (!sessionUser.emailVerified) {
+    throw forbidden("Verify your email address before submitting an application");
   }
 
   const existingApplicant = await findApplicantByEmail(prisma, email);

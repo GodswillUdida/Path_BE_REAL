@@ -28,7 +28,7 @@ describe("freshRoleGuard", () => {
     await run();
 
     expect(next).toHaveBeenCalledOnce();
-    expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 401 });
+    expect(next.mock.calls[0][0]).toMatchObject({ status: 401 });
     expect(authRepoMock.findAuthState).not.toHaveBeenCalled();
   });
 
@@ -47,7 +47,7 @@ describe("freshRoleGuard", () => {
 
     expect(authRepoMock.findAuthState).toHaveBeenCalledWith("user-1");
     expect(next).toHaveBeenCalledOnce();
-    expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 403 });
+    expect(next.mock.calls[0][0]).toMatchObject({ status: 403 });
   });
 
   it("rejects deleted accounts even when their current role is allowed", async () => {
@@ -63,7 +63,7 @@ describe("freshRoleGuard", () => {
     });
     await run();
 
-    expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 401 });
+    expect(next.mock.calls[0][0]).toMatchObject({ status: 401 });
   });
 
   it("refreshes the downstream actor role from the database", async () => {

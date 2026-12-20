@@ -33,8 +33,6 @@ router.post("/sessions/:sessionId/attendance/qr", attendanceController.openQr);
 router.post("/sessions/:sessionId/attendance/sheet", attendanceController.submitSheet);
 router.post("/sessions/:sessionId/attendance/finalize", attendanceController.finalize);
 router.post("/sessions/:sessionId/attendance/reconcile", attendanceController.reconcile);
-router.post("/attendance/excuses/:id/review", attendanceController.reviewExcuse);
-router.post("/attendance/corrections/:id/review", attendanceController.reviewCorrection);
 
 // Reuse the existing announcement domain and its cohort-level authorization.
 router.get("/announcements", announcementController.listAdmin);

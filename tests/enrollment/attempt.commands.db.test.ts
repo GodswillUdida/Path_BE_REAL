@@ -169,11 +169,15 @@ describe("LearningAttempt official lifecycle (DB)", () => {
 
   it("cohort activation creates attempts for members with enrollments", async () => {
     const { user, course, cohort, admin } = await seedBase();
+    // CohortMember.userId references StudentProfile.userId.
+    await testPrisma.studentProfile.create({
+      data: { userId: user.id, status: "ACTIVE" },
+    });
     await testPrisma.cohortMember.create({
       data: {
         userId: user.id,
         status: "ACTIVE",
-        source: "PURCHASE",
+        source: "ADMIN",
         expiresAt: cohort.endsAt,
         cohortId: cohort.id,
       },
@@ -249,6 +253,7 @@ describe("LearningAttempt official lifecycle (DB)", () => {
         userId: user.id,
         courseId: course.id,
         source: "COHORT_SEAT",
+        cohortId: cohort.id,
         status: "ACTIVE",
         startedAt: new Date(),
         expiresAt: new Date(Date.now() + 30 * 86_400_000),

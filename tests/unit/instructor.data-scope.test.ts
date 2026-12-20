@@ -75,7 +75,7 @@ describe("instructor workspace data scope", () => {
   it("returns a requested student without assignment predicates for staff", async () => {
     await instructorRepo.findAssignedStudent("admin-1", "student-1", "all");
     const where = prismaMock.user.findFirst.mock.calls[0][0].where;
-    expect(where.OR).toBeUndefined();
+    expect(where.OR).toEqual([{ studentProfile: { isNot: null } }, { enrollments: { some: {} } }]);
   });
 
   it("does not return an unassigned student to an instructor", async () => {

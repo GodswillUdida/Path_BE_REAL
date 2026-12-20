@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repoMock = vi.hoisted(() => ({
   findSessionForAttendance: vi.fn(),
   listSessionAttendance: vi.fn(),
+  findExcuse: vi.fn(),
+  findCorrection: vi.fn(),
 }));
 
 const accessMock = vi.hoisted(() => ({
@@ -17,12 +19,37 @@ vi.mock("@/modules/notifications/notification.service", () => ({
   createNotification: vi.fn(),
 }));
 
-import { getSessionAttendance } from "@/modules/attendance/attendance.service";
+import { getSessionAttendance, reviewExcuse, reviewCorrection } from "@/modules/attendance/attendance.service";
 
 const session = (cohortIds: string[], hostId = "someone-else") => ({
   id: "session-1",
   hostId,
   cohorts: cohortIds.map((cohortId) => ({ cohortId })),
+  it("does not allow instructors to review excuse requests", async () => {
+    await expect(
+      reviewExcuse(
+        { id: "instructor-1", role: "instructor" },
+        "excuse-1",
+        "APPROVED",
+      ),
+    ).rejects.toThrow("Only administrators can review attendance excuse requests");
+
+    expect(repoMock.findExcuse).not.toHaveBeenCalled();
+  });
+
+  it("does not allow instructors to review attendance corrections", async () => {
+    await expect(
+      reviewCorrection(
+        { id: "instructor-1", role: "instructor" },
+        "correction-1",
+        "APPROVED",
+        "PRESENT",
+      ),
+    ).rejects.toThrow("Only administrators can review attendance correction requests");
+
+    expect(repoMock.findCorrection).not.toHaveBeenCalled();
+  });
+
 });
 
 describe("attendance management authorization", () => {

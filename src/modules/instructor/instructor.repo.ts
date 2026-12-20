@@ -93,6 +93,7 @@ export async function findAssignedCourse(userId: string, courseId: string, scope
         select: {
           id: true,
           title: true,
+          description: true,
           position: true,
           totalDurationSeconds: true,
           topics: {

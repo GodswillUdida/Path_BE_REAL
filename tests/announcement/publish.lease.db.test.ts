@@ -49,6 +49,59 @@ async function seedUsers() {
   return { admin, instructor, studentA, studentB };
 }
 
+async function createPurchaseEnrollment(
+  userId: string,
+  courseId: string,
+  status: "ACTIVE" | "SUSPENDED" = "ACTIVE",
+) {
+  const pricing = await testPrisma.coursePricing.create({
+    data: {
+      courseId,
+      name: "Test access",
+      price: 1_000,
+      currency: "NGN",
+      accessDurationDays: 30,
+    },
+    select: { id: true },
+  });
+  const user = await testPrisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { email: true },
+  });
+  const order = await testPrisma.order.create({
+    data: {
+      userId,
+      email: user.email,
+      status: "PAID",
+      totalAmount: 1_000,
+      currency: "NGN",
+    },
+    select: { id: true },
+  });
+  const item = await testPrisma.orderItem.create({
+    data: {
+      orderId: order.id,
+      pricingId: pricing.id,
+      unitPrice: 1_000,
+      quantity: 1,
+    },
+    select: { id: true },
+  });
+  return testPrisma.enrollment.create({
+    data: {
+      userId,
+      courseId,
+      source: "PURCHASE",
+      pricingId: pricing.id,
+      orderId: order.id,
+      orderItemId: item.id,
+      status,
+      startedAt: new Date(Date.now() - 86_400_000),
+      expiresAt: null,
+    },
+  });
+}
+
 describe("announcement publish lease (DB)", () => {
   beforeEach(truncateAll);
   afterAll(() => testPrisma.$disconnect());
@@ -208,26 +261,8 @@ describe("course-targeted recipients (DB)", () => {
         status: "PUBLISHED",
       },
     });
-    await testPrisma.enrollment.create({
-      data: {
-        userId: studentA.id,
-        courseId: course.id,
-        source: "PURCHASE",
-        status: "ACTIVE",
-        startedAt: new Date(Date.now() - 86400_000),
-        expiresAt: null,
-      },
-    });
-    await testPrisma.enrollment.create({
-      data: {
-        userId: studentB.id,
-        courseId: course.id,
-        source: "PURCHASE",
-        status: "SUSPENDED",
-        startedAt: new Date(Date.now() - 86400_000),
-        expiresAt: null,
-      },
-    });
+    await createPurchaseEnrollment(studentA.id, course.id, "ACTIVE");
+    await createPurchaseEnrollment(studentB.id, course.id, "SUSPENDED");
     const ann = await testPrisma.announcement.create({
       data: {
         title: "Course blast",
@@ -276,26 +311,8 @@ describe("course-targeted recipients (DB)", () => {
         source: "ADMIN",
       },
     });
-    await testPrisma.enrollment.create({
-      data: {
-        userId: studentA.id,
-        courseId: course.id,
-        source: "PURCHASE",
-        status: "ACTIVE",
-        startedAt: new Date(Date.now() - 1000),
-        expiresAt: null,
-      },
-    });
-    await testPrisma.enrollment.create({
-      data: {
-        userId: studentB.id,
-        courseId: course.id,
-        source: "PURCHASE",
-        status: "ACTIVE",
-        startedAt: new Date(Date.now() - 1000),
-        expiresAt: null,
-      },
-    });
+    await createPurchaseEnrollment(studentA.id, course.id, "ACTIVE");
+    await createPurchaseEnrollment(studentB.id, course.id, "ACTIVE");
 
     const ann = await testPrisma.announcement.create({
       data: {
@@ -405,16 +422,7 @@ describe("student feed visibility (DB)", () => {
         status: "PUBLISHED",
       },
     });
-    await testPrisma.enrollment.create({
-      data: {
-        userId: studentA.id,
-        courseId: course.id,
-        source: "PURCHASE",
-        status: "ACTIVE",
-        startedAt: new Date(Date.now() - 1000),
-        expiresAt: null,
-      },
-    });
+    await createPurchaseEnrollment(studentA.id, course.id, "ACTIVE");
     const ann = await testPrisma.announcement.create({
       data: {
         title: "For course",

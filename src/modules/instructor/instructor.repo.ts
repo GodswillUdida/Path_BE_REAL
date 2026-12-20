@@ -57,14 +57,15 @@ export async function updateProfile(
 export async function listAssignedCourses(
   userId: string,
   q: { skip: number; take: number; search?: string },
+  scope: "all" | "assigned" = "assigned",
 ) {
   const where: Prisma.CourseWhereInput = {
     deletedAt: null,
     AND: [
-      { OR: [
+      ...(scope === "all" ? [] : [{ OR: [
         { instructorId: userId },
         { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
-      ] },
+      ] }]),
       ...(q.search ? [{ OR: [
         { title: { contains: q.search, mode: "insensitive" as const } },
         { code: { contains: q.search, mode: "insensitive" as const } },
@@ -78,12 +79,12 @@ export async function listAssignedCourses(
   return { rows, total };
 }
 
-export async function findAssignedCourse(userId: string, courseId: string) {
+export async function findAssignedCourse(userId: string, courseId: string, scope: "all" | "assigned" = "assigned") {
   return prisma.course.findFirst({
-    where: { id: courseId, deletedAt: null, OR: [
+    where: { id: courseId, deletedAt: null, ...(scope === "all" ? {} : { OR: [
       { instructorId: userId },
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
-    ] },
+    ] }) },
     select: {
       ...courseSummarySelect,
       modules: {
@@ -109,10 +110,11 @@ export async function findAssignedCourse(userId: string, courseId: string) {
 export async function listAssignedCohorts(
   userId: string,
   q: { skip: number; take: number; search?: string },
+  scope: "all" | "assigned" = "assigned",
 ) {
   const where: Prisma.CohortWhereInput = {
     deletedAt: null,
-    instructors: { some: { userId } },
+    ...(scope === "all" ? {} : { instructors: { some: { userId } } }),
     ...(q.search ? { OR: [
       { name: { contains: q.search, mode: "insensitive" } },
       { centre: { contains: q.search, mode: "insensitive" } },
@@ -125,9 +127,9 @@ export async function listAssignedCohorts(
   return { rows, total };
 }
 
-export async function findAssignedCohort(userId: string, cohortId: string) {
+export async function findAssignedCohort(userId: string, cohortId: string, scope: "all" | "assigned" = "assigned") {
   return prisma.cohort.findFirst({
-    where: { id: cohortId, deletedAt: null, instructors: { some: { userId } } },
+    where: { id: cohortId, deletedAt: null, ...(scope === "all" ? {} : { instructors: { some: { userId } } }) },
     select: {
       ...cohortSummarySelect,
       instructors: { select: { user: { select: { id: true, name: true, profileImage: true } } }, orderBy: { createdAt: "asc" } },
@@ -139,10 +141,11 @@ export async function listCohortStudents(
   userId: string,
   cohortId: string,
   q: { skip: number; take: number; search?: string; status?: "ACTIVE" | "SUSPENDED" | "EXPIRED" | "COMPLETED" | "REMOVED" },
+  scope: "all" | "assigned" = "assigned",
 ) {
   const where: Prisma.CohortMemberWhereInput = {
     cohortId,
-    cohort: { deletedAt: null, instructors: { some: { userId } } },
+    cohort: { deletedAt: null, ...(scope === "all" ? {} : { instructors: { some: { userId } } }) },
     ...(q.status ? { status: q.status } : {}),
     ...(q.search ? { student: { user: { OR: [
       { name: { contains: q.search, mode: "insensitive" } },
@@ -168,16 +171,16 @@ export async function listCourseStudents(
   userId: string,
   courseId: string,
   q: { skip: number; take: number; search?: string },
+  scope: "all" | "assigned" = "assigned",
 ) {
   const where: Prisma.EnrollmentWhereInput = {
     courseId,
-    course: { deletedAt: null, OR: [
+    course: { deletedAt: null, ...(scope === "all" ? {} : { OR: [
       { instructorId: userId },
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
-    ] },
+    ] }) },
     AND: [
-      {
-        OR: [
+      ...(scope === "all" ? [] : [{ OR: [
           { course: { instructorId: userId } },
           {
             user: {
@@ -196,7 +199,7 @@ export async function listCourseStudents(
             },
           },
         ],
-      },
+      }]),
       ...(q.search ? [{ user: { OR: [
         { name: { contains: q.search, mode: "insensitive" as const } },
         { email: { contains: q.search, mode: "insensitive" as const } },
@@ -218,12 +221,12 @@ export async function listCourseStudents(
   return { rows, total };
 }
 
-export async function findAssignedStudent(instructorId: string, studentId: string) {
+export async function findAssignedStudent(instructorId: string, studentId: string, scope: "all" | "assigned" = "assigned") {
   return prisma.user.findFirst({
     where: {
       id: studentId,
       deletedAt: null,
-      OR: [
+      ...(scope === "all" ? {} : { OR: [
         {
           studentProfile: {
             is: {
@@ -234,28 +237,28 @@ export async function findAssignedStudent(instructorId: string, studentId: strin
           },
         },
         { enrollments: { some: { course: { instructorId } } } },
-      ],
+      ] }),
     },
     select: {
       id: true, name: true, email: true, phone: true, profileImage: true, createdAt: true,
       studentProfile: { select: { id: true, studentCode: true, status: true, registrationSource: true, registeredAt: true, cohortMemberships: {
-        where: { cohort: { instructors: { some: { userId: instructorId } } } },
+        ...(scope === "all" ? {} : { where: { cohort: { instructors: { some: { userId: instructorId } } } } }),
         select: { id: true, status: true, joinedAt: true, expiresAt: true, cohort: { select: { id: true, name: true, status: true } } },
       } } },
       enrollments: {
-        where: { OR: [
+        ...(scope === "all" ? {} : { where: { OR: [
           { course: { instructorId } },
           { cohort: { instructors: { some: { userId: instructorId } } } },
-        ] },
+        ] } }),
         select: { id: true, status: true, source: true, startedAt: true, expiresAt: true, progressPercentage: true, course: { select: { id: true, title: true, code: true } } },
       },
     },
   });
 }
 
-export async function listAssignedSessions(userId: string, q: { skip: number; take: number; from?: Date; to?: Date; status?: LiveSessionStatus }) {
+export async function listAssignedSessions(userId: string, q: { skip: number; take: number; from?: Date; to?: Date; status?: LiveSessionStatus }, scope: "all" | "assigned" = "assigned") {
   const where: Prisma.LiveSessionWhereInput = {
-    cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } },
+    ...(scope === "all" ? {} : { cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } }),
     ...(q.status ? { status: q.status } : {}),
     ...(q.from || q.to ? { startsAt: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) } } : {}),
   };
@@ -277,11 +280,11 @@ export async function listAssignedSessions(userId: string, q: { skip: number; ta
 }
 
 
-export async function findAssignedSession(userId: string, sessionId: string) {
+export async function findAssignedSession(userId: string, sessionId: string, scope: "all" | "assigned" = "assigned") {
   return prisma.liveSession.findFirst({
     where: {
       id: sessionId,
-      cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } },
+      ...(scope === "all" ? {} : { cohorts: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } }),
     },
     select: {
       id: true, title: true, description: true, startsAt: true, endsAt: true,
@@ -295,13 +298,13 @@ export async function findAssignedSession(userId: string, sessionId: string) {
   });
 }
 
-export async function getDashboard(userId: string) {
-  const cohortWhere: Prisma.CohortWhereInput = { deletedAt: null, instructors: { some: { userId } } };
+export async function getDashboard(userId: string, scope: "all" | "assigned" = "assigned") {
+  const cohortWhere: Prisma.CohortWhereInput = { deletedAt: null, ...(scope === "all" ? {} : { instructors: { some: { userId } } }) };
   const [assignedCourses, assignedCohorts, activeStudents, upcomingSessions, completedSessions, pendingSessions, upcoming] = await Promise.all([
-    prisma.course.count({ where: { deletedAt: null, OR: [
+    prisma.course.count({ where: { deletedAt: null, ...(scope === "all" ? {} : { OR: [
       { instructorId: userId },
       { cohortCourses: { some: { cohort: { deletedAt: null, instructors: { some: { userId } } } } } },
-    ] } }),
+    ] }) } }),
     prisma.cohort.count({ where: cohortWhere }),
     prisma.studentProfile.count({ where: { status: "ACTIVE", cohortMemberships: { some: { status: "ACTIVE", cohort: cohortWhere } } } }),
     prisma.liveSession.count({ where: { cohorts: { some: { cohort: cohortWhere } }, status: { in: ["SCHEDULED", "LIVE"] }, startsAt: { gte: new Date() } } }),

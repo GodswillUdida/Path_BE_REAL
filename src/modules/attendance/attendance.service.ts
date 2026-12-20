@@ -442,7 +442,7 @@ export async function reviewExcuse(
   requestId: string,
   decision: "APPROVED" | "REJECTED",
   reason?: string,
- ) {
+) {
   if (!isStaff(actor.role)) {
     throw forbidden("Only administrators can review attendance excuse requests");
   }
@@ -531,7 +531,7 @@ export async function reviewCorrection(
   decision: "APPROVED" | "REJECTED",
   newOutcome?: string,
   reason?: string,
- ) {
+) {
   if (!isStaff(actor.role)) {
     throw forbidden("Only administrators can review attendance correction requests");
   }

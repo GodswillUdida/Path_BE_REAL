@@ -328,7 +328,9 @@ describe("multi-cohort attempts and concurrent ensure", () => {
       data: {
         userId: user.id,
         courseId: course.id,
-        source: "PURCHASE",
+        source: "ADMIN_GRANT",
+        grantedById: admin.id,
+        grantReason: "test seed",
         status: "ACTIVE",
         startedAt: new Date(),
         expiresAt: null,

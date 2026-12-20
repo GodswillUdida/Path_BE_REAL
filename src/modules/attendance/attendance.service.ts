@@ -42,16 +42,19 @@ async function assertSessionManage(actor: Actor, sessionId: string) {
   const session = await repo.findSessionForAttendance(prisma, sessionId);
   if (!session) throw notFound("Live session not found");
   if (isStaff(actor.role)) return session;
-  if (session.hostId === actor.id) return session;
-  for (const c of session.cohorts) {
-    try {
-      await requireCohortManage(prisma, actor, c.cohortId);
-      return session;
-    } catch {
-      // next
-    }
+
+  // Hosting a session is not an authorization grant. Instructor access is
+  // derived from current cohort assignments, and a multi-cohort session is
+  // manageable only when the instructor is assigned to every linked cohort.
+  if (session.cohorts.length === 0) {
+    throw forbidden("You cannot manage attendance for this session");
   }
-  throw forbidden("You cannot manage attendance for this session");
+
+  for (const cohort of session.cohorts) {
+    await requireCohortManage(prisma, actor, cohort.cohortId);
+  }
+
+  return session;
 }
 
 async function assertEligibleParticipant(
@@ -440,6 +443,10 @@ export async function reviewExcuse(
   decision: "APPROVED" | "REJECTED",
   reason?: string,
 ) {
+  if (!isStaff(actor.role)) {
+    throw forbidden("Only administrators can review attendance excuse requests");
+  }
+
   const req = await repo.findExcuse(prisma, requestId);
   if (!req) throw notFound("Excuse request not found");
   if (req.status !== "PENDING") throw conflict("Request is not pending");
@@ -525,6 +532,10 @@ export async function reviewCorrection(
   newOutcome?: string,
   reason?: string,
 ) {
+  if (!isStaff(actor.role)) {
+    throw forbidden("Only administrators can review attendance correction requests");
+  }
+
   const req = await repo.findCorrection(prisma, requestId);
   if (!req) throw notFound("Correction request not found");
   if (req.status !== "PENDING") throw conflict("Request is not pending");

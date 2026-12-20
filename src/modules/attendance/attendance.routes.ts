@@ -5,6 +5,7 @@ import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 import * as ctrl from "./attendance.controller";
 
 const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
+const adminWrite = freshRoleGuard("admin", "superadmin");
 const staffRead = roleGuard("admin", "superadmin", "instructor");
 
 export const attendanceStudentRouter = Router();
@@ -50,12 +51,12 @@ attendanceAdminRouter.post(
 );
 attendanceAdminRouter.post(
   "/excuses/:id/review",
-  staffWrite,
+  adminWrite,
   ctrl.reviewExcuse,
 );
 attendanceAdminRouter.post(
   "/corrections/:id/review",
-  staffWrite,
+  adminWrite,
   ctrl.reviewCorrection,
 );
 

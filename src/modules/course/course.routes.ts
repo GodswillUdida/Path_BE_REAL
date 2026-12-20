@@ -16,12 +16,14 @@ import { Router } from "express";
 import { authGuard } from "../../middleware/authGuard";
 import { optionalAuth } from "../../middleware/optionalAuth";
 import { roleGuard } from "../../middleware/roleGuard";
+import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 import { uploadCourseMedia } from "../../config/multer";
 import * as ctrl from "./course.controller";
 
 const router = Router({ mergeParams: true });
 
-const staff = roleGuard("admin", "superadmin", "instructor");
+const staffRead = roleGuard("admin", "superadmin", "instructor");
+const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ROUTE ORDERING CONTRACT
@@ -53,14 +55,14 @@ router.get("/slug/:courseSlug", optionalAuth, ctrl.getCourseBySlugController);
 router.get(
   "/:id/analytics",
   authGuard,
-  staff,
+  staffRead,
   ctrl.courseAnalyticsController,
 );
 
 // Status transitions — nested under /:id, registered before plain /:id writes
-router.post("/:id/publish", authGuard, staff, ctrl.publishCourseController);
-router.post("/:id/unpublish", authGuard, staff, ctrl.unpublishCourseController);
-router.post("/:id/archive", authGuard, staff, ctrl.archiveCourseController);
+router.post("/:id/publish", authGuard, staffWrite, ctrl.publishCourseController);
+router.post("/:id/unpublish", authGuard, staffWrite, ctrl.unpublishCourseController);
+router.post("/:id/archive", authGuard, staffWrite, ctrl.archiveCourseController);
 
 router.get("/:id", optionalAuth, ctrl.getCourseController);
 
@@ -76,7 +78,7 @@ router.get("/:id", optionalAuth, ctrl.getCourseController);
 router.post(
   "/",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia,
   ctrl.createCourseController,
 );
@@ -85,7 +87,7 @@ router.post(
 router.post(
   "/:programId",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia,
   ctrl.createCourseController,
 );
@@ -106,7 +108,7 @@ router.post(
 router.patch(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   uploadCourseMedia, // same fields as create — thumbnail + optional videoPreview
   ctrl.updateCourseController,
 );
@@ -114,7 +116,7 @@ router.patch(
 router.delete(
   "/:id",
   authGuard,
-  staff,
+  staffWrite,
   ctrl.deleteCourseController,
 );
 

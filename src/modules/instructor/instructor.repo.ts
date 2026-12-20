@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 
 const courseSummarySelect = {
   id: true,
+  instructorId: true,
   title: true,
   slug: true,
   code: true,
@@ -92,6 +93,7 @@ export async function findAssignedCourse(userId: string, courseId: string, scope
         select: {
           id: true,
           title: true,
+          description: true,
           position: true,
           totalDurationSeconds: true,
           topics: {

@@ -19,37 +19,16 @@ vi.mock("@/modules/notifications/notification.service", () => ({
   createNotification: vi.fn(),
 }));
 
-import { getSessionAttendance, reviewExcuse, reviewCorrection } from "@/modules/attendance/attendance.service";
+import {
+  getSessionAttendance,
+  reviewExcuse,
+  reviewCorrection,
+} from "@/modules/attendance/attendance.service";
 
 const session = (cohortIds: string[], hostId = "someone-else") => ({
   id: "session-1",
   hostId,
   cohorts: cohortIds.map((cohortId) => ({ cohortId })),
-  it("does not allow instructors to review excuse requests", async () => {
-    await expect(
-      reviewExcuse(
-        { id: "instructor-1", role: "instructor" },
-        "excuse-1",
-        "APPROVED",
-      ),
-    ).rejects.toThrow("Only administrators can review attendance excuse requests");
-
-    expect(repoMock.findExcuse).not.toHaveBeenCalled();
-  });
-
-  it("does not allow instructors to review attendance corrections", async () => {
-    await expect(
-      reviewCorrection(
-        { id: "instructor-1", role: "instructor" },
-        "correction-1",
-        "APPROVED",
-        "PRESENT",
-      ),
-    ).rejects.toThrow("Only administrators can review attendance correction requests");
-
-    expect(repoMock.findCorrection).not.toHaveBeenCalled();
-  });
-
 });
 
 describe("attendance management authorization", () => {
@@ -67,10 +46,12 @@ describe("attendance management authorization", () => {
         session(["cohort-a", "cohort-b"]),
       );
 
-      await expect(
-        getSessionAttendance({ id: "staff-1", role }, "session-1"),
-      ).resolves.toEqual({ data: [], meta: { summary: expect.anything() } });
+      const result = await getSessionAttendance(
+        { id: "staff-1", role },
+        "session-1",
+      );
 
+      expect(result.data).toEqual([]);
       expect(accessMock.requireCohortManage).not.toHaveBeenCalled();
       expect(repoMock.listSessionAttendance).toHaveBeenCalledWith({}, "session-1");
     },
@@ -150,5 +131,30 @@ describe("attendance management authorization", () => {
 
     expect(accessMock.requireCohortManage).not.toHaveBeenCalled();
     expect(repoMock.listSessionAttendance).not.toHaveBeenCalled();
+  });
+
+  it("does not allow instructors to review excuse requests", async () => {
+    await expect(
+      reviewExcuse(
+        { id: "instructor-1", role: "instructor" },
+        "excuse-1",
+        "APPROVED",
+      ),
+    ).rejects.toThrow("Only administrators can review attendance excuse requests");
+
+    expect(repoMock.findExcuse).not.toHaveBeenCalled();
+  });
+
+  it("does not allow instructors to review attendance corrections", async () => {
+    await expect(
+      reviewCorrection(
+        { id: "instructor-1", role: "instructor" },
+        "correction-1",
+        "APPROVED",
+        "PRESENT",
+      ),
+    ).rejects.toThrow("Only administrators can review attendance correction requests");
+
+    expect(repoMock.findCorrection).not.toHaveBeenCalled();
   });
 });

@@ -1,9 +1,10 @@
 import { Router } from "express";
 import * as ctrl from "./module.controller";
 import { authGuard } from "../../middleware/authGuard";
-import { roleGuard } from "../../middleware/roleGuard";
+import { freshRoleGuard } from "@/middleware/freshRoleGuard";
 
 const r = Router({ mergeParams: true });
+const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
 
 // Public: list modules for a course
 r.get("/:courseId", ctrl.listModulesController);
@@ -12,7 +13,7 @@ r.get("/:courseId", ctrl.listModulesController);
 r.post(
   "/:courseId",
   authGuard,
-  roleGuard("admin", "superadmin", "instructor"),
+  staffWrite,
   ctrl.createModuleController,
 );
 

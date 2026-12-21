@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import { validateEnv } from "@/utils/validateEnv";
+import { getBunnyConfig } from "@/config/bunny.config";
 
 validateEnv([
   "DATABASE_URL",
@@ -18,12 +19,16 @@ validateEnv([
   "QUEUE_BOARD_PASSWORD",
 ]);
 
+// Validate Bunny secrets and CDN configuration before registering workers.
+getBunnyConfig();
+
 import "../modules/topic/topic.worker";
 import "../modules/auth/email.worker";
 import "../modules/intake/intake.worker";
 import "../modules/course/course.worker";
 import "../modules/payment/payment.worker";
 import "../modules/topic/resource.worker";
+import "../modules/topic/topic-retention.worker";
 
 import { startBullBoard } from "./board";
 import logger from "@/utils/logger";

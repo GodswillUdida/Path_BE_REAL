@@ -51,24 +51,26 @@ import {
 } from "./topic.cache";
 import { getBunnyConfig } from "@/config/bunny.config";
 
-// const bunny  = createBunnyClient({
-//   config: getBunnyConfig(),
-//   logger
-// })
-
-// ─────────────────────────────────────────────────────────────────────────────
-const LIBRARY_ID = process.env.BUNNY_STREAM_LIBRARY_ID!;
-const SIGNING_KEY = process.env.BUNNY_STREAM_SIGNING_KEY!;
 const SIGNED_URL_TTL_SECONDS = 10 * 60;
-const READONLY_API_KEY = process.env.BUNNY_STREAM_READONLY_API_KEY!;
 
 type BunnyStatus = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
-const STATUS_MAP: Partial<Record<BunnyStatus, VideoStatus>> = {
+const BUNNY_STATUS_TO_VIDEO_STATUS: Partial<Record<BunnyStatus, VideoStatus>> = {
   0: "QUEUED",
   1: "PROCESSING",
   2: "PROCESSING",
   5: "FAILED",
+};
+
+// UPLOADED is an intermediate state in the existing worker lifecycle.
+// FAILED may be superseded by a later successful READY webhook, but no
+// webhook may move a video back to an earlier processing state.
+const VIDEO_STATUS_RANK: Record<VideoStatus, number> = {
+  QUEUED: 1,
+  PROCESSING: 2,
+  UPLOADED: 3,
+  FAILED: 4,
+  READY: 5,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -88,24 +90,120 @@ async function cleanupTempFiles(files: Express.Multer.File[]): Promise<void> {
   );
 }
 
+type FileCreateEntry = Exclude<
+  TopicResourceCreateEntry,
+  { type: "LINK" }
+>;
+type FileAddEntry = Extract<
+  TopicResourceUpdateEntry,
+  { action: "ADD"; type: Exclude<ResourceType, "LINK"> }
+>;
+type FileResourceEntry = FileCreateEntry | FileAddEntry;
+
+async function readFileHeader(filePath: string): Promise<Buffer> {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const header = Buffer.alloc(32);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return header.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+function detectKnownMimeFromMagic(header: Buffer): string | null {
+  if (header.subarray(0, 5).toString("ascii") === "%PDF-") return "application/pdf";
+  if (header.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
+    return "application/x-ole-storage";
+  }
+  if (header.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) return "application/zip";
+  if (header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (header.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (header.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
+  if (header.length >= 12 && header.subarray(0, 4).toString("ascii") === "RIFF" &&
+      header.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (header.length >= 8 && header.subarray(4, 8).toString("ascii") === "ftyp") return "video/mp4";
+  if (header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return "video/webm";
+  return null;
+}
+
+function isCompatibleDeclaredMime(detectedMime: string, declaredMime: string): boolean {
+  const declared = declaredMime.toLowerCase();
+  if (detectedMime === "application/x-ole-storage") {
+    return declared === "application/msword" ||
+      declared === "application/vnd.ms-excel" ||
+      declared === "application/vnd.ms-powerpoint" ||
+      declared === "application/x-ole-storage";
+  }
+  if (detectedMime === "application/zip") {
+    return declared === "application/zip" ||
+      declared.startsWith("application/vnd.openxmlformats-officedocument.");
+  }
+  return detectedMime === declared;
+}
+
+async function validateUploadedVideoFile(file: Express.Multer.File): Promise<void> {
+  const header = await readFileHeader(file.path);
+  const detectedMime = detectKnownMimeFromMagic(header);
+  const declaredMime = file.mimetype.toLowerCase();
+
+  const isMp4Family = declaredMime === "video/mp4" || declaredMime === "video/quicktime";
+  const isValid =
+    (isMp4Family && detectedMime === "video/mp4") ||
+    (declaredMime === "video/webm" && detectedMime === "video/webm");
+
+  if (!isValid) {
+    throw badRequest("Uploaded video content does not match a supported video format");
+  }
+}
+
 /**
- * Builds ResolvedResourceRecord[] for create.
- * - Pre-generates UUIDs so storageKeys are deterministic.
- * - LINK  → status READY, storageKey null
- * - FILE  → status QUEUED, storageKey computed immediately
+ * Resolve a resource using its file signature, not only the multipart MIME
+ * header. Known signatures are cross-checked; PDF resources are strict.
  */
-function buildResolvedResourcesForCreate(
+async function resolveNewResourceRecord(
+  topicId: string,
+  entry: FileResourceEntry,
+  file: Express.Multer.File,
+): Promise<ResolvedResourceRecord> {
+  const header = await readFileHeader(file.path);
+  const declaredMime = file.mimetype.toLowerCase();
+  const detectedMime = detectKnownMimeFromMagic(header);
+
+  if (
+    (entry.type === "PDF" &&
+      (declaredMime !== "application/pdf" || detectedMime !== "application/pdf")) ||
+    (detectedMime !== null && !isCompatibleDeclaredMime(detectedMime, declaredMime))
+  ) {
+    throw badRequest("Uploaded resource content does not match its declared file type");
+  }
+
+  const id = crypto.randomUUID();
+  const storageKey = generateResourceStorageKey(
+    topicId,
+    id,
+    sanitizeFileName(file.originalname),
+  );
+
+  return {
+    id,
+    type: entry.type as ResourceType,
+    title: entry.title,
+    storageKey,
+    url: null,
+    mimeType: declaredMime,
+    sizeBytes: file.size,
+    status: ResourceStatus.QUEUED,
+  };
+}
+
+async function buildResolvedResourcesForCreate(
   topicId: string,
   entries: TopicResourceCreateEntry[],
   files: Express.Multer.File[],
-): ResolvedResourceRecord[] {
+): Promise<ResolvedResourceRecord[]> {
   const fileEntries = entries.filter(
-    (
-      e,
-    ): e is Extract<
-      TopicResourceCreateEntry,
-      { type: Exclude<ResourceType, "LINK"> }
-    > => e.type !== "LINK",
+    (entry): entry is FileCreateEntry => entry.type !== "LINK",
   );
 
   if (fileEntries.length !== files.length) {
@@ -114,14 +212,13 @@ function buildResolvedResourcesForCreate(
     );
   }
 
-  let fileIdx = 0;
+  const resolved: ResolvedResourceRecord[] = [];
+  let fileIndex = 0;
 
-  return entries.map((entry): ResolvedResourceRecord => {
-    const id = crypto.randomUUID();
-
+  for (const entry of entries) {
     if (entry.type === "LINK") {
-      return {
-        id,
+      resolved.push({
+        id: crypto.randomUUID(),
         type: ResourceType.LINK,
         title: entry.title,
         storageKey: null,
@@ -129,45 +226,24 @@ function buildResolvedResourcesForCreate(
         mimeType: null,
         sizeBytes: null,
         status: ResourceStatus.READY,
-      };
+      });
+      continue;
     }
 
-    const file = files[fileIdx++];
-    if (entry.type === "PDF" && file.mimetype !== "application/pdf") {
-      throw badRequest("PDF topics require a valid PDF file");
-    }
-    const safeName = sanitizeFileName(file.originalname);
-    const storageKey = generateResourceStorageKey(topicId, id, safeName);
+    resolved.push(await resolveNewResourceRecord(topicId, entry, files[fileIndex++]));
+  }
 
-    return {
-      id,
-      type: entry.type as ResourceType,
-      title: entry.title,
-      storageKey,
-      url: null,
-      mimeType: file.mimetype,
-      sizeBytes: file.size,
-      status: ResourceStatus.QUEUED,
-    };
-  });
+  return resolved;
 }
 
-/**
- * Converts Zod update entries + newly uploaded files into ResourceUpdateOp[].
- * ADD file entries are correlated by order to the multipart files.
- */
-function buildResourceUpdateOps(
+async function buildResourceUpdateOps(
   topicId: string,
   entries: TopicResourceUpdateEntry[],
   newFiles: Express.Multer.File[],
-): ResourceUpdateOp[] {
+): Promise<ResourceUpdateOp[]> {
   const addFileEntries = entries.filter(
-    (
-      e,
-    ): e is Extract<
-      TopicResourceUpdateEntry,
-      { action: "ADD"; type: Exclude<ResourceType, "LINK"> }
-    > => e.action === "ADD" && e.type !== "LINK",
+    (entry): entry is FileAddEntry =>
+      entry.action === "ADD" && entry.type !== "LINK",
   );
 
   if (addFileEntries.length !== newFiles.length) {
@@ -176,25 +252,24 @@ function buildResourceUpdateOps(
     );
   }
 
-  let fileIdx = 0;
+  const operations: ResourceUpdateOp[] = [];
+  let fileIndex = 0;
 
-  return entries.map((entry): ResourceUpdateOp => {
+  for (const entry of entries) {
     if (entry.action === "UPDATE") {
-      return {
+      operations.push({
         action: "UPDATE",
         id: entry.id,
         title: entry.title,
-      };
+      });
+      continue;
     }
 
-    // action === "ADD"
-    const id = crypto.randomUUID();
-
     if (entry.type === "LINK") {
-      return {
+      operations.push({
         action: "ADD",
         record: {
-          id,
+          id: crypto.randomUUID(),
           type: ResourceType.LINK,
           title: entry.title,
           storageKey: null,
@@ -203,41 +278,33 @@ function buildResourceUpdateOps(
           sizeBytes: null,
           status: ResourceStatus.READY,
         },
-      };
+      });
+      continue;
     }
 
-    const file = newFiles[fileIdx++];
-    const safeName = sanitizeFileName(file.originalname);
-    const storageKey = generateResourceStorageKey(topicId, id, safeName);
-
-    return {
+    operations.push({
       action: "ADD",
-      record: {
-        id,
-        type: entry.type as ResourceType,
-        title: entry.title,
-        storageKey,
-        url: null,
-        mimeType: file.mimetype,
-        sizeBytes: file.size,
-        status: ResourceStatus.QUEUED,
-      },
-    };
-  });
+      record: await resolveNewResourceRecord(topicId, entry, newFiles[fileIndex++]),
+    });
+  }
+
+  return operations;
 }
 
 function buildResourceUploadJobs(
-  resources: Array<{
-    id: string;
-    storageKey: string | null;
-    mimeType: string | null;
-  }>,
+  resources: ResolvedResourceRecord[],
   files: Express.Multer.File[],
   topicId: string,
 ): ResourceUploadJob[] {
+  if (resources.length !== files.length) {
+    throw new Error(
+      `Resource upload correlation error: expected ${resources.length} files, received ${files.length}`,
+    );
+  }
+
   return resources.map((resource, index) => {
-    if (!resource.storageKey) {
-      throw new Error(`Missing storageKey for resource ${resource.id}`);
+    if (!resource.storageKey || !resource.mimeType) {
+      throw new Error(`Missing upload metadata for resource ${resource.id}`);
     }
 
     return {
@@ -245,7 +312,7 @@ function buildResourceUploadJobs(
       topicId,
       storageKey: resource.storageKey,
       filePath: files[index].path,
-      mimeType: resource.mimeType ?? files[index].mimetype,
+      mimeType: resource.mimeType,
     };
   });
 }
@@ -278,75 +345,81 @@ export const createTopic = async (
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
     const allTempFiles = [...(videoFile ? [videoFile] : []), ...resourceFiles];
+    const unqueuedFilePaths = new Set(allTempFiles.map((file) => file.path));
 
     try {
-      // 1. Idempotency short-circuit
       if (idempotencyKey) {
-        const existing =
-          await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
+        const existing = await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
         if (existing) {
           await cleanupTempFiles(allTempFiles);
+          unqueuedFilePaths.clear();
           return existing;
         }
       }
 
-      // 2. Validate video
-      if (videoFile && !videoFile.mimetype.startsWith("video/")) {
-        throw badRequest("Invalid video type");
+      if (videoFile && data.contentType !== "VIDEO") {
+        throw badRequest("Video uploads are only available for video topics");
       }
+      if (videoFile) await validateUploadedVideoFile(videoFile);
 
-      // 3. Ownership / existence
       const module = await repo.findModuleForTopicWrite(moduleId);
       if (!module) {
         throw notFound("Module not found or associated course is archived");
       }
 
-      // 4. Pre-generate topicId so storageKeys are deterministic
-      //    and match the ID that will be written to the DB.
       const topicId = crypto.randomUUID();
-
-      const resolvedResources = buildResolvedResourcesForCreate(
+      const resolvedResources = await buildResolvedResourcesForCreate(
         topicId,
         data.resources ?? [],
         resourceFiles,
       );
 
-      // 5. Persist Topic + VideoAsset(QUEUED) + TopicResources
-      //    Repository must accept the pre-generated topicId (see note below).
       const topic = await repo.createTopic(
         moduleId,
-        { title: data.title, contentType: data.contentType, contentBody: data.contentBody, contentUrl: data.contentUrl, position: data.position },
+        {
+          title: data.title,
+          contentType: data.contentType,
+          contentBody: data.contentBody,
+          contentUrl: data.contentUrl,
+          position: data.position,
+        },
         resolvedResources,
         idempotencyKey,
-        topicId, // pass explicit ID
+        topicId,
       );
+
+      // A concurrent request may have won the unique idempotency constraint.
+      // Never enqueue this request's files against the winning topic.
+      if (topic.id !== topicId) {
+        await cleanupTempFiles(allTempFiles);
+        unqueuedFilePaths.clear();
+        return topic;
+      }
 
       await invalidateTopicList(moduleId);
 
-      // 6. Enqueue video processing (owns videoFile.path)
       if (videoFile) {
         await enqueueVideoProcessing({
           topicId: topic.id,
           filePath: videoFile.path,
           bunnyTitle: data.title,
         });
+        unqueuedFilePaths.delete(videoFile.path);
       }
 
-      // 7. Enqueue resource uploads (QUEUED file-type rows only)
-      const queuedFileResources = topic.resources.filter(
-        (r) =>
-          r.type !== ResourceType.LINK &&
-          r.status === ResourceStatus.QUEUED &&
-          r.storageKey !== null,
+      const fileResources = resolvedResources.filter(
+        (resource) => resource.type !== ResourceType.LINK,
       );
 
-      if (queuedFileResources.length > 0) {
-        const jobs = buildResourceUploadJobs(
-          queuedFileResources,
-          resourceFiles,
-          topic.id,
-        );
+      if (fileResources.length > 0) {
+        const jobs = buildResourceUploadJobs(fileResources, resourceFiles, topic.id);
         await enqueueResourceUploads(jobs);
+
+        // The batch helper owns staged-file cleanup for accepted and failed
+        // jobs. The request must not unlink payloads a worker may consume.
+        for (const file of resourceFiles) {
+          unqueuedFilePaths.delete(file.path);
+        }
       }
 
       logger.info("Created topic and enqueued assets", {
@@ -356,7 +429,9 @@ export const createTopic = async (
 
       return topic;
     } catch (error: unknown) {
-      await cleanupTempFiles(allTempFiles);
+      await cleanupTempFiles(
+        allTempFiles.filter((file) => unqueuedFilePaths.has(file.path)),
+      );
       logger.error("Failed to create topic", { moduleId, error });
       throw error;
     }
@@ -373,16 +448,17 @@ export const updateTopic = async (
   newResourceFiles: Express.Multer.File[] = [],
 ): Promise<void> => {
   return withMetrics("topic.update", async () => {
-    try {
-      let resourceOps: ResourceUpdateOp[] | undefined;
+    const unqueuedFilePaths = new Set(newResourceFiles.map((file) => file.path));
 
-      if (data.resources !== undefined) {
-        resourceOps = buildResourceUpdateOps(
-          id,
-          data.resources,
-          newResourceFiles,
-        );
+    try {
+      if (data.resources === undefined && newResourceFiles.length > 0) {
+        throw badRequest("Resource files provided without resource operations");
       }
+
+      const resourceOps =
+        data.resources !== undefined
+          ? await buildResourceUpdateOps(id, data.resources, newResourceFiles)
+          : undefined;
 
       const result = await repo.updateTopic(
         id,
@@ -390,41 +466,40 @@ export const updateTopic = async (
         resourceOps,
       );
 
-      if (!result) {
-        throw notFound("Topic not found");
-      }
+      if (!result) throw notFound("Topic not found");
 
-      // Post-commit: delete storage objects for removed resources
       await safeDeleteStorageKeys(
-        result.deletedResources.map((r) => r.storageKey),
+        result.deletedResources.map((resource) => resource.storageKey),
       );
 
-      // Enqueue uploads for newly ADDed file resources
       if (resourceOps) {
         const newFileOps = resourceOps.filter(
-          (op): op is Extract<ResourceUpdateOp, { action: "ADD" }> =>
-            op.action === "ADD" &&
-            op.record.type !== ResourceType.LINK &&
-            op.record.status === ResourceStatus.QUEUED &&
-            op.record.storageKey !== null,
+          (operation): operation is Extract<ResourceUpdateOp, { action: "ADD" }> =>
+            operation.action === "ADD" &&
+            operation.record.type !== ResourceType.LINK &&
+            operation.record.status === ResourceStatus.QUEUED &&
+            operation.record.storageKey !== null,
         );
 
         if (newFileOps.length > 0) {
-          const jobs: ResourceUploadJob[] = newFileOps.map((op, index) => ({
-            resourceId: op.record.id,
+          const jobs: ResourceUploadJob[] = newFileOps.map((operation, index) => ({
+            resourceId: operation.record.id,
             topicId: id,
-            storageKey: op.record.storageKey!,
+            storageKey: operation.record.storageKey!,
             filePath: newResourceFiles[index].path,
-            mimeType: op.record.mimeType ?? newResourceFiles[index].mimetype,
+            mimeType: operation.record.mimeType ?? newResourceFiles[index].mimetype,
           }));
 
           await enqueueResourceUploads(jobs);
+          for (const file of newResourceFiles) unqueuedFilePaths.delete(file.path);
         }
       }
 
       await invalidateTopicList(result.moduleId);
     } catch (error: unknown) {
-      await cleanupTempFiles(newResourceFiles);
+      await cleanupTempFiles(
+        newResourceFiles.filter((file) => unqueuedFilePaths.has(file.path)),
+      );
       throw error;
     }
   });
@@ -437,14 +512,17 @@ export const updateTopic = async (
 export const deleteTopic = async (id: string): Promise<boolean> => {
   return withMetrics("topic.delete", async () => {
     const existing = await repo.findTopicForWrite(id);
-    if (!existing) {
-      throw notFound("Topic not found");
-    }
+    if (!existing) throw notFound("Topic not found");
 
-    const { storageKeys } = await repo.softDeleteTopic(id);
-
-    await safeDeleteStorageKeys(storageKeys);
+    // Soft-deleted topics remain recoverable. Retain Bunny Storage and Stream
+    // objects until the retention purge hard-deletes the database record.
+    await repo.softDeleteTopic(id);
     await invalidateTopicList(existing.moduleId);
+
+    logger.info("Soft-deleted topic; media retained for recovery", {
+      topicId: id,
+      moduleId: existing.moduleId,
+    });
 
     return true;
   });
@@ -479,38 +557,89 @@ export const createTopicVideoUploadCredentials = async (
   role: string | undefined,
   file: { fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<{ videoId: string; libraryId: string; expirationTime: number; signature: string; endpoint: string }> => {
-  if (!file.fileName.trim() || file.sizeBytes <= 0 || file.sizeBytes > 2 * 1024 * 1024 * 1024) {
-    throw badRequest("Invalid video file metadata or file exceeds the 2 GB upload limit");
-  }
-  const topic = await repo.findTopicForWrite(topicId);
-  if (!topic) throw notFound("Topic not found");
-  if (topic.contentType !== "VIDEO") throw badRequest("TUS uploads are only available for video topics");
-  if (role === "instructor" && topic.courseInstructorId !== userId) throw forbidden("You do not own this course");
-  const apiKey = process.env.BUNNY_STREAM_API_KEY;
-  if (!LIBRARY_ID || !apiKey) throw new Error("Bunny Stream upload is not configured");
-  let videoId = await repo.findVideoAssetProviderId(topicId);
-  if (videoId) {
-    const existing = await BunnyClient.getVideo(videoId);
-    if (!existing || existing.status !== 0) throw badRequest("This topic already has an upload in progress or a completed video");
-  } else {
-    const created = await BunnyClient.createVideo(topic.title);
-    const claimed = await repo.claimVideoAssetProviderAssetId(topicId, created.guid);
-    if (claimed) {
-      videoId = created.guid;
-    } else {
-      await BunnyClient.deleteVideo(created.guid);
-      videoId = await repo.findVideoAssetProviderId(topicId);
-      if (!videoId) throw new Error("Could not claim Bunny video asset for this topic");
+  return withMetrics("topic.video-upload-credentials", async () => {
+    const supportedMimeTypes = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+
+    if (
+      !file.fileName.trim() ||
+      !file.mimeType.startsWith("video/") ||
+      !supportedMimeTypes.has(file.mimeType.toLowerCase()) ||
+      file.sizeBytes <= 0 ||
+      file.sizeBytes > 2 * 1024 * 1024 * 1024
+    ) {
+      throw badRequest("Invalid video file metadata or file exceeds the 2 GB upload limit");
+    }
+
+    const topic = await repo.findTopicForWrite(topicId);
+    if (!topic) throw notFound("Topic not found");
+    if (topic.contentType !== "VIDEO") {
+      throw badRequest("TUS uploads are only available for video topics");
+    }
+
+    const isAdmin = role === "admin" || role === "superadmin";
+    const isOwner = role === "instructor" && topic.courseInstructorId === userId;
+    if (!isAdmin && !isOwner) {
+      throw forbidden("You do not have permission to upload videos to this course");
+    }
+
+    const { libraryId, apiKey } = getBunnyConfig();
+    let videoId = await repo.findVideoAssetProviderId(topicId);
+
+    if (videoId) {
       const existing = await BunnyClient.getVideo(videoId);
       if (!existing || existing.status !== 0) {
         throw badRequest("This topic already has an upload in progress or a completed video");
       }
+    } else {
+      const created = await BunnyClient.createVideo(topic.title);
+      const claimed = await repo.claimVideoAssetProviderAssetId(topicId, created.guid);
+
+      if (claimed) {
+        videoId = created.guid;
+      } else {
+        await BunnyClient.deleteVideo(created.guid)
+          .then((deleted) => {
+            if (!deleted) {
+              logger.warn("Bunny did not confirm deletion of losing video asset", {
+                topicId,
+                videoGuid: created.guid,
+              });
+            }
+          })
+          .catch((error: unknown) => {
+            logger.warn("Failed to delete losing Bunny video asset after claim race", {
+              topicId,
+              videoGuid: created.guid,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+
+        videoId = await repo.findVideoAssetProviderId(topicId);
+        if (!videoId) throw new Error("Could not claim Bunny video asset for this topic");
+
+        const existing = await BunnyClient.getVideo(videoId);
+        if (!existing || existing.status !== 0) {
+          throw badRequest("This topic already has an upload in progress or a completed video");
+        }
+      }
     }
-  }
-  const expirationTime = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
-  const signature = crypto.createHash("sha256").update(`${LIBRARY_ID}${apiKey}${expirationTime}${videoId}`).digest("hex");
-  await invalidateTopicList(topic.moduleId);
-  return { videoId, libraryId: LIBRARY_ID, expirationTime, signature, endpoint: "https://video.bunnycdn.com/tusupload" };
+
+    const expirationTime = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+    const signature = crypto
+      .createHash("sha256")
+      .update(`${libraryId}${apiKey}${expirationTime}${videoId}`)
+      .digest("hex");
+
+    await invalidateTopicList(topic.moduleId);
+
+    return {
+      videoId,
+      libraryId,
+      expirationTime,
+      signature,
+      endpoint: "https://video.bunnycdn.com/tusupload",
+    };
+  });
 };
 
 // SIGNED PLAYBACK
@@ -521,37 +650,33 @@ export const generateSignedPlaybackUrl = async (
   userId?: string,
   _ip?: string,
 ): Promise<string> => {
-  if (!userId) {
-    throw forbidden("User must be logged in to access this topic");
-  }
+  return withMetrics("topic.generate-signed-playback-url", async () => {
+    if (!userId) throw forbidden("User must be logged in to access this topic");
 
-  const topic = await repo.findTopicForPlayback(topicId);
-  if (!topic || topic.deletedAt) {
-    throw notFound("Topic not found");
-  }
+    const topic = await repo.findTopicForPlayback(topicId);
+    if (!topic || topic.deletedAt) throw notFound("Topic not found");
 
-  if (
-    !topic.videoAsset ||
-    topic.videoAsset.status !== "READY" ||
-    !topic.videoAsset.providerAssetId
-  ) {
-    throw notFound("Video not ready");
-  }
+    if (
+      !topic.videoAsset ||
+      topic.videoAsset.status !== "READY" ||
+      !topic.videoAsset.providerAssetId
+    ) {
+      throw notFound("Video not ready");
+    }
 
-  const hasAccess = await repo.checkEnrollmentAccess(userId, topic.courseId);
-  if (!hasAccess) {
-    throw forbidden("User does not have access to this topic");
-  }
+    const hasAccess = await repo.checkEnrollmentAccess(userId, topic.courseId);
+    if (!hasAccess) throw forbidden("User does not have access to this topic");
 
-  const expires = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
-  const providerAssetId = topic.videoAsset.providerAssetId;
+    const { libraryId, signingKey } = getBunnyConfig();
+    const expires = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
+    const providerAssetId = topic.videoAsset.providerAssetId;
+    const token = crypto
+      .createHash("sha256")
+      .update(`${signingKey}${providerAssetId}${expires}`)
+      .digest("hex");
 
-  const token = crypto
-    .createHash("sha256")
-    .update(`${SIGNING_KEY}${providerAssetId}${expires}`)
-    .digest("hex");
-
-  return `https://iframe.mediadelivery.net/embed/${LIBRARY_ID}/${providerAssetId}?token=${token}&expires=${expires}`;
+    return `https://iframe.mediadelivery.net/embed/${libraryId}/${providerAssetId}?token=${token}&expires=${expires}`;
+  });
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -566,49 +691,59 @@ export const verifyBunnyWebhookSignature = (
 ): boolean => {
   if (version !== "v1" || algorithm !== "hmac-sha256") return false;
 
+  const { readonlyApiKey } = getBunnyConfig();
   const expected = crypto
-    .createHmac("sha256", READONLY_API_KEY)
+    .createHmac("sha256", readonlyApiKey)
     .update(rawBody)
     .digest("hex");
 
   if (
     typeof signature !== "string" ||
     signature.length !== expected.length ||
-    !/^[0-9a-f]+$/.test(signature)
+    !/^[0-9a-f]+$/i.test(signature)
   ) {
     return false;
   }
 
   return crypto.timingSafeEqual(
-    Buffer.from(expected, "utf8"),
-    Buffer.from(signature, "utf8"),
+    Buffer.from(expected, "hex"),
+    Buffer.from(signature.toLowerCase(), "hex"),
   );
 };
 
 async function markReadyAndFetchMetadata(
   topicId: string,
   videoGuid: string,
+  refreshReadyMetadata = false,
 ): Promise<void> {
   const meta = await BunnyClient.getVideo(videoGuid);
   if (!meta) {
-    logger.warn("Failed to fetch video metadata from Bunny", {
-      videoGuid,
-      topicId,
-    });
+    logger.warn("Failed to fetch video metadata from Bunny", { videoGuid, topicId });
     throw new Error("Failed to fetch video metadata");
   }
 
-  await repo.markVideoAssetReady(topicId, {
-    durationSeconds: meta.length ?? 0,
-    fileSizeBytes: meta.storageSize ?? 0,
-    width: meta.width ?? null,
-    height: meta.height ?? null,
-    thumbnailUrl: meta.thumbnailFileName
-      ? `https://vz-${LIBRARY_ID}.b-cdn.net/${videoGuid}/${meta.thumbnailFileName}`
-      : null,
-  });
+  const { cdnHostname } = getBunnyConfig();
+  const updated = await repo.markVideoAssetReady(
+    topicId,
+    {
+      durationSeconds: meta.length ?? 0,
+      fileSizeBytes: meta.storageSize ?? 0,
+      width: meta.width ?? null,
+      height: meta.height ?? null,
+      thumbnailUrl: meta.thumbnailFileName
+        ? `https://${cdnHostname}/${videoGuid}/${meta.thumbnailFileName}`
+        : null,
+    },
+    refreshReadyMetadata,
+  );
 
-  logger.info("Video asset marked READY", { videoGuid, topicId });
+  if (updated) {
+    logger.info("Video asset metadata synchronized", {
+      videoGuid,
+      topicId,
+      refreshReadyMetadata,
+    });
+  }
 }
 
 export const handleBunnyWebhook = async (payload: {
@@ -616,48 +751,56 @@ export const handleBunnyWebhook = async (payload: {
   Status: BunnyStatus;
   VideoLibraryId?: number;
 }): Promise<void> => {
-  const { VideoGuid, Status, VideoLibraryId } = payload;
-  if (!VideoGuid) return;
+  return withMetrics("topic.handle-bunny-webhook", async () => {
+    const { VideoGuid, Status, VideoLibraryId } = payload;
+    if (!VideoGuid) return;
 
-  if (VideoLibraryId !== undefined && String(VideoLibraryId) !== LIBRARY_ID) {
-    logger.warn("Webhook VideoLibraryId mismatch — ignoring", {
-      VideoLibraryId,
-      VideoGuid,
-    });
-    return;
-  }
-
-  const asset = await repo.findVideoAssetByProviderAssetId(VideoGuid);
-  if (!asset) {
-    logger.warn("Webhook for unknown providerAssetId — ignoring", {
-      VideoGuid,
-    });
-    return;
-  }
-
-  const moduleId = asset.topic.moduleId;
-
-  // Ready statuses (3 = finished encoding, 4 = resolution finished)
-  if (Status === 3 || Status === 4) {
-    if (asset.status !== "READY") {
-      await markReadyAndFetchMetadata(asset.topicId, VideoGuid);
-      await invalidateTopicList(moduleId);
+    const { libraryId } = getBunnyConfig();
+    if (VideoLibraryId !== undefined && String(VideoLibraryId) !== libraryId) {
+      logger.warn("Webhook VideoLibraryId mismatch — ignoring", { VideoLibraryId, VideoGuid });
+      return;
     }
-    return;
-  }
 
-  const newStatus = STATUS_MAP[Status];
-  if (!newStatus) {
-    logger.info("Informational Bunny webhook — no state change", {
-      VideoGuid,
-      topicId: asset.topicId,
-      Status,
-    });
-    return;
-  }
+    const asset = await repo.findVideoAssetByProviderAssetId(VideoGuid);
+    if (!asset) {
+      logger.warn("Webhook for unknown providerAssetId — ignoring", { VideoGuid });
+      return;
+    }
 
-  if (asset.status === newStatus) return;
+    const moduleId = asset.topic.moduleId;
 
-  await repo.updateVideoAssetStatusByTopicId(asset.topicId, newStatus);
-  await invalidateTopicList(moduleId);
+    // Status 3 marks encoding complete. Status 4 may carry improved rendition
+    // metadata, so it refreshes the record even after the asset is READY.
+    if (Status === 3 || Status === 4) {
+      if (Status === 4 || asset.status !== "READY") {
+        await markReadyAndFetchMetadata(asset.topicId, VideoGuid, Status === 4);
+        await invalidateTopicList(moduleId);
+      }
+      return;
+    }
+
+    const nextStatus = BUNNY_STATUS_TO_VIDEO_STATUS[Status];
+    if (!nextStatus) {
+      logger.info("Informational Bunny webhook — no state change", {
+        VideoGuid,
+        topicId: asset.topicId,
+        Status,
+      });
+      return;
+    }
+
+    if (VIDEO_STATUS_RANK[nextStatus] <= VIDEO_STATUS_RANK[asset.status]) return;
+
+    const allowedFromStatuses = (
+      Object.keys(VIDEO_STATUS_RANK) as VideoStatus[]
+    ).filter((status) => VIDEO_STATUS_RANK[status] < VIDEO_STATUS_RANK[nextStatus]);
+
+    const updated = await repo.updateVideoAssetStatusByTopicId(
+      asset.topicId,
+      nextStatus,
+      allowedFromStatuses,
+    );
+
+    if (updated) await invalidateTopicList(moduleId);
+  });
 };

@@ -216,13 +216,22 @@ export async function nextTopicPosition(
 export async function findTopicByVideoIdempotencyKey(
   idempotencyKey: string,
 ): Promise<TopicWithAssets | null> {
-  const asset = await prisma.videoAsset.findUnique({
+  const topic = await prisma.topic.findUnique({
+    where: { idempotencyKey },
+    select: TOPIC_LIST_SELECT,
+  });
+  if (topic) return topic;
+
+  // Backward compatibility for idempotency keys persisted before Topic owned
+  // the unique key directly.
+  const legacyAsset = await prisma.videoAsset.findUnique({
     where: { idempotencyKey },
     select: { topicId: true },
   });
-  if (!asset) return null;
+  if (!legacyAsset) return null;
+
   return prisma.topic.findFirst({
-    where: { id: asset.topicId, deletedAt: null },
+    where: { id: legacyAsset.topicId, deletedAt: null },
     select: TOPIC_LIST_SELECT,
   });
 }
@@ -258,6 +267,7 @@ export async function insertTopicWithVideoAsset(
   return tx.topic.create({
     data: {
       ...(topicId ? { id: topicId } : {}),
+      idempotencyKey: idempotencyKey ?? null,
       title: data.title,
       contentType: data.contentType,
       contentBody: data.contentBody ?? null,
@@ -270,7 +280,6 @@ export async function insertTopicWithVideoAsset(
           create: {
             provider: "BUNNY",
             status: "QUEUED",
-            idempotencyKey: idempotencyKey ?? null,
           },
         },
       } : {}),
@@ -410,11 +419,19 @@ export async function findVideoAssetByProviderAssetId(
 export async function updateVideoAssetStatusByTopicId(
   topicId: string,
   status: VideoStatus,
-): Promise<void> {
-  await prisma.videoAsset.update({
-    where: { topicId },
+  allowedFromStatuses?: VideoStatus[],
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: {
+      topicId,
+      status: allowedFromStatuses
+        ? { in: allowedFromStatuses }
+        : { not: "READY" },
+    },
     data: { status },
   });
+
+  return result.count > 0;
 }
 
 export async function markVideoAssetReady(
@@ -426,10 +443,14 @@ export async function markVideoAssetReady(
     height: number | null;
     thumbnailUrl: string | null;
   },
-): Promise<void> {
-  await prisma.$transaction([
-    prisma.videoAsset.update({
-      where: { topicId },
+  refreshReadyMetadata = false,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.videoAsset.updateMany({
+      where: {
+        topicId,
+        ...(refreshReadyMetadata ? {} : { status: { not: "READY" } }),
+      },
       data: {
         status: "READY",
         durationSeconds: meta.durationSeconds,
@@ -439,12 +460,17 @@ export async function markVideoAssetReady(
         thumbnailUrl: meta.thumbnailUrl,
         readyAt: new Date(),
       },
-    }),
-    prisma.topic.update({
-      where: { id: topicId },
-      data: { durationSeconds: meta.durationSeconds },
-    }),
-  ]);
+    });
+
+    if (result.count > 0) {
+      await tx.topic.update({
+        where: { id: topicId },
+        data: { durationSeconds: meta.durationSeconds },
+      });
+    }
+
+    return result.count > 0;
+  });
 }
 
 export async function setVideoAssetProviderAssetId(
@@ -705,13 +731,50 @@ export async function updateTopic(
   });
 }
 
+export type TopicRetentionPurgeRecord = {
+  id: string;
+  videoAsset: { provider: string; providerAssetId: string | null } | null;
+  resources: Array<{ storageKey: string | null; type: ResourceType }>;
+};
+
+export async function findSoftDeletedTopicsForRetentionPurge(
+  cutoff: Date,
+  take = 50,
+): Promise<TopicRetentionPurgeRecord[]> {
+  return prisma.topic.findMany({
+    where: { deletedAt: { lte: cutoff } },
+    orderBy: { deletedAt: "asc" },
+    take,
+    select: {
+      id: true,
+      videoAsset: {
+        select: { provider: true, providerAssetId: true },
+      },
+      resources: {
+        select: { storageKey: true, type: true },
+      },
+    },
+  });
+}
+
+export async function hardDeleteSoftDeletedTopic(
+  id: string,
+  cutoff: Date,
+): Promise<boolean> {
+  const result = await prisma.topic.deleteMany({
+    where: { id, deletedAt: { lte: cutoff } },
+  });
+  return result.count > 0;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DELETE
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Soft-deletes the topic and returns storage keys that the service
- * must clean up from Bunny Storage after the call returns.
+ * Soft-deletes the topic and returns its storage keys for retention tracking.
+ * Remote Storage and Stream objects must remain intact until the retention
+ * purge has reached the hard-delete stage.
  */
 export async function softDeleteTopic(
   id: string,

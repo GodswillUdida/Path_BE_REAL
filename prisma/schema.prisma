@@ -571,6 +571,7 @@ enum TopicContentType {
 
 model Topic {
   id String @id @default(uuid())
+  idempotencyKey String? @unique
 
   contentType TopicContentType @default(VIDEO)
   contentBody String?

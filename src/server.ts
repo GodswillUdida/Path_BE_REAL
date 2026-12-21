@@ -24,6 +24,7 @@ import { promisify } from "node:util";
 import prisma from "./lib/prisma";
 import logger from "./utils/logger";
 import { validateEnv } from "./utils/validateEnv";
+import { getBunnyConfig } from "./config/bunny.config";
 import { closeAllQueues } from "./lib/queues/create-queue";
 import { shutdownWorkers } from "./lib/queues/create-worker";
 import { markShuttingDown } from "./lib/lifecycle";
@@ -54,6 +55,9 @@ validateEnv([
   "QUEUE_BOARD_PORT",
   "UPLOAD_TMP_DIR",
 ]);
+
+// Validate the complete Bunny configuration before starting API or workers.
+getBunnyConfig();
 
 function parsePositiveInt(
   value: string | undefined,

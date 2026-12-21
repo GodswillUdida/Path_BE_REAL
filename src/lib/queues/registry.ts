@@ -6,6 +6,7 @@ export const QUEUE_NAMES = {
   COURSE_ANALYTICS: "course-analytics",
   PAYMENT_FOLLOWUP: "payment-followup",
   RESOURCE_UPLOAD: "topic-resource-upload",
+  TOPIC_RETENTION_PURGE: "topic-retention-purge",
 } as const;
 
 export type QueueName =

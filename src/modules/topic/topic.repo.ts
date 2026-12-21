@@ -512,12 +512,19 @@ export async function clearVideoAssetProviderAssetId(
   });
 }
 
-export async function resetVideoAssetForRetry(topicId: string): Promise<boolean> {
-  const result = await prisma.videoAsset.updateMany({
+export async function prepareVideoAssetForRetry(
+  topicId: string,
+): Promise<VideoStatus | null> {
+  await prisma.videoAsset.updateMany({
     where: { topicId, status: "FAILED" },
     data: { status: "QUEUED", lastError: null },
   });
-  return result.count > 0;
+
+  const asset = await prisma.videoAsset.findUnique({
+    where: { topicId },
+    select: { status: true },
+  });
+  return asset?.status ?? null;
 }
 
 export async function recordVideoAssetFailure(
@@ -571,12 +578,19 @@ export async function markResourceReady(
   return count > 0;
 }
 
-export async function resetResourceForRetry(id: string): Promise<boolean> {
-  const result = await prisma.topicResource.updateMany({
+export async function prepareResourceForRetry(
+  id: string,
+): Promise<ResourceStatus | null> {
+  await prisma.topicResource.updateMany({
     where: { id, status: "FAILED", topic: { deletedAt: null } },
     data: { status: "QUEUED", lastError: null, readyAt: null },
   });
-  return result.count > 0;
+
+  const resource = await prisma.topicResource.findFirst({
+    where: { id, topic: { deletedAt: null } },
+    select: { status: true },
+  });
+  return resource?.status ?? null;
 }
 
 export async function recordResourceFailure(

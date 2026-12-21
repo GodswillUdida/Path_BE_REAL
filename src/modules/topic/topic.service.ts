@@ -447,25 +447,32 @@ async function resumeExistingTopicUploads(
       await cleanupTempFiles([videoFile]);
       unqueuedFilePaths.delete(videoFile.path);
     } else {
-      if (videoStatus === "FAILED") {
-        await repo.resetVideoAssetForRetry(topic.id);
-      }
+      const currentVideoStatus = await repo.prepareVideoAssetForRetry(topic.id);
 
-      try {
-        const queued = await reenqueueVideoProcessing({
+      if (
+        currentVideoStatus === null ||
+        currentVideoStatus === "READY" ||
+        currentVideoStatus === "UPLOADED" ||
+        currentVideoStatus === "PROCESSING"
+      ) {
+        await cleanupTempFiles([videoFile]);
+        unqueuedFilePaths.delete(videoFile.path);
+      } else {
+        try {
+          const queued = await reenqueueVideoProcessing({
           topicId: topic.id,
           filePath: videoFile.path,
           bunnyTitle: data.title,
         });
 
-        if (queued) {
-          unqueuedFilePaths.delete(videoFile.path);
-        } else {
-          await cleanupTempFiles([videoFile]);
-          unqueuedFilePaths.delete(videoFile.path);
-        }
-      } catch (error) {
-        await repo.recordVideoAssetFailure(
+          if (queued) {
+            unqueuedFilePaths.delete(videoFile.path);
+          } else {
+            await cleanupTempFiles([videoFile]);
+            unqueuedFilePaths.delete(videoFile.path);
+          }
+        } catch (error) {
+          await repo.recordVideoAssetFailure(
           topic.id,
           "Video upload could not be queued. Please retry the same create request.",
         ).catch((dbError: unknown) =>
@@ -476,11 +483,12 @@ async function resumeExistingTopicUploads(
         );
         await cleanupTempFiles([videoFile]);
         unqueuedFilePaths.delete(videoFile.path);
-        videoFailed = true;
-        logger.error("Failed to re-enqueue topic video", {
-          topicId: topic.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+          videoFailed = true;
+          logger.error("Failed to re-enqueue topic video", {
+            topicId: topic.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
   }
@@ -498,8 +506,12 @@ async function resumeExistingTopicUploads(
       continue;
     }
 
-    if (resource.status === "FAILED") {
-      await repo.resetResourceForRetry(resource.id);
+    const currentResourceStatus = await repo.prepareResourceForRetry(resource.id);
+
+    if (currentResourceStatus !== "QUEUED") {
+      await cleanupTempFiles([file]);
+      unqueuedFilePaths.delete(file.path);
+      continue;
     }
 
     try {

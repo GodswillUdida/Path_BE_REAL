@@ -16,6 +16,7 @@ import {
   moduleParamsSchema,
   topicParamsSchema,
   updateTopicSchema,
+  videoUploadSchema,
 } from "./topic.schema";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { badRequest } from "../../utils/errors";

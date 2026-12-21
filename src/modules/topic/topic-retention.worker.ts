@@ -55,7 +55,14 @@ async function purgeExpiredTopics(): Promise<void> {
         });
       } else {
         try {
-          await BunnyClient.deleteVideo(videoAsset.providerAssetId);
+          const deleted = await BunnyClient.deleteVideo(videoAsset.providerAssetId);
+          if (!deleted) {
+            remoteCleanupSucceeded = false;
+            logger.warn("Bunny Stream did not confirm video deletion; retaining soft-deleted topic", {
+              topicId: topic.id,
+              providerAssetId: videoAsset.providerAssetId,
+            });
+          }
         } catch (error) {
           remoteCleanupSucceeded = false;
           logger.warn("Topic retention purge could not delete Bunny Stream video", {

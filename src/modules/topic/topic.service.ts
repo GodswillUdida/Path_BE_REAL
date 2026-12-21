@@ -467,6 +467,30 @@ export const listTopicsForModule = async (
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// BUNNY TUS UPLOAD CREDENTIALS
+export const createTopicVideoUploadCredentials = async (
+  topicId: string, userId: string, role: string | undefined,
+): Promise<{ videoId: string; libraryId: string; expirationTime: number; signature: string; endpoint: string }> => {
+  const topic = await repo.findTopicForWrite(topicId);
+  if (!topic) throw notFound("Topic not found");
+  if (role === "instructor" && topic.courseInstructorId !== userId) throw forbidden("You do not own this course");
+  const apiKey = process.env.BUNNY_STREAM_API_KEY;
+  if (!LIBRARY_ID || !apiKey) throw new Error("Bunny Stream upload is not configured");
+  let videoId = await repo.findVideoAssetProviderId(topicId);
+  if (videoId) {
+    const existing = await BunnyClient.getVideo(videoId);
+    if (!existing || existing.status !== 0) throw badRequest("This topic already has an upload in progress or a completed video");
+  } else {
+    const created = await BunnyClient.createVideo(topic.title);
+    videoId = created.guid;
+    await repo.setVideoAssetProviderAssetId(topicId, videoId);
+  }
+  const expirationTime = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+  const signature = crypto.createHash("sha256").update(`${LIBRARY_ID}${apiKey}${expirationTime}${videoId}`).digest("hex");
+  await invalidateTopicList(topic.moduleId);
+  return { videoId, libraryId: LIBRARY_ID, expirationTime, signature, endpoint: "https://video.bunnycdn.com/tusupload" };
+};
+
 // SIGNED PLAYBACK
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -474,8 +474,14 @@ export const listTopicsForModule = async (
 // ─────────────────────────────────────────────────────────────────────────────
 // BUNNY TUS UPLOAD CREDENTIALS
 export const createTopicVideoUploadCredentials = async (
-  topicId: string, userId: string, role: string | undefined,
+  topicId: string,
+  userId: string,
+  role: string | undefined,
+  file: { fileName: string; mimeType: string; sizeBytes: number },
 ): Promise<{ videoId: string; libraryId: string; expirationTime: number; signature: string; endpoint: string }> => {
+  if (!file.fileName.trim() || file.sizeBytes <= 0 || file.sizeBytes > 2 * 1024 * 1024 * 1024) {
+    throw badRequest("Invalid video file metadata or file exceeds the 2 GB upload limit");
+  }
   const topic = await repo.findTopicForWrite(topicId);
   if (!topic) throw notFound("Topic not found");
   if (role === "instructor" && topic.courseInstructorId !== userId) throw forbidden("You do not own this course");

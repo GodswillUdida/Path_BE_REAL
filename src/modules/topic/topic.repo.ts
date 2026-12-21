@@ -731,6 +731,42 @@ export async function updateTopic(
   });
 }
 
+export type TopicRetentionPurgeRecord = {
+  id: string;
+  videoAsset: { provider: string; providerAssetId: string | null } | null;
+  resources: Array<{ storageKey: string | null; type: ResourceType }>;
+};
+
+export async function findSoftDeletedTopicsForRetentionPurge(
+  cutoff: Date,
+  take = 50,
+): Promise<TopicRetentionPurgeRecord[]> {
+  return prisma.topic.findMany({
+    where: { deletedAt: { lte: cutoff } },
+    orderBy: { deletedAt: "asc" },
+    take,
+    select: {
+      id: true,
+      videoAsset: {
+        select: { provider: true, providerAssetId: true },
+      },
+      resources: {
+        select: { storageKey: true, type: true },
+      },
+    },
+  });
+}
+
+export async function hardDeleteSoftDeletedTopic(
+  id: string,
+  cutoff: Date,
+): Promise<boolean> {
+  const result = await prisma.topic.deleteMany({
+    where: { id, deletedAt: { lte: cutoff } },
+  });
+  return result.count > 0;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DELETE
 // ─────────────────────────────────────────────────────────────────────────────

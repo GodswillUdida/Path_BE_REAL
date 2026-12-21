@@ -45,6 +45,7 @@ router.post(
 
 router.post(
   "/:id/video-upload",
+  createTopicRateLimiter,
   authGuard,
   staff,
   ctrl.createVideoUploadCredentialsController,
@@ -60,7 +61,7 @@ router.post(
   createTopicRateLimiter,
   authGuard,
   staff,
-  uploadTopicVideo,           // expects fields: video (1), resources (0..n)
+  uploadTopicVideo,           // accepts video (legacy) and resourceFiles (0..n)
   enforceResourceSizeLimits,
   ctrl.createTopicController,
 );

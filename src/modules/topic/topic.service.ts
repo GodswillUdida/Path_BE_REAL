@@ -14,11 +14,18 @@
  */
 
 import fs from "fs/promises";
+import { createReadStream } from "fs";
 import crypto from "crypto";
-import { ResourceStatus, ResourceType } from "@prisma/client";
+import { Prisma, ResourceStatus, ResourceType } from "@prisma/client";
 import type { VideoStatus } from "@prisma/client";
 
-import { badRequest, forbidden, notFound } from "../../utils/errors";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  notFound,
+  serviceUnavailable,
+} from "../../utils/errors";
 import logger from "@/utils/logger";
 import { withMetrics } from "../../utils/observability";
 import { BunnyClient } from "@/utils/bunny.client";
@@ -39,9 +46,13 @@ import type {
   ResourceUpdateOp,
   TopicWithAssets,
 } from "./topic.repo";
-import { enqueueVideoProcessing } from "./topic.queue";
+import {
+  enqueueVideoProcessing,
+  reenqueueVideoProcessing,
+} from "./topic.queue";
 import {
   enqueueResourceUploads,
+  reenqueueResourceUpload,
   type ResourceUploadJob,
 } from "./resource.queue";
 import {
@@ -102,6 +113,38 @@ async function cleanupTempFiles(files: Express.Multer.File[]): Promise<void> {
       ),
     ),
   );
+}
+
+async function hashFile(filePath: string): Promise<string> {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Fingerprints the parsed request and the actual bytes of every uploaded file.
+ * This prevents a caller from reusing one key for a different topic payload.
+ */
+async function fingerprintTopicCreateRequest(
+  data: CreateTopicInput,
+  videoFile: Express.Multer.File | undefined,
+  resourceFiles: Express.Multer.File[],
+): Promise<string> {
+  const files = await Promise.all(
+    [...(videoFile ? [videoFile] : []), ...resourceFiles].map(async (file) => ({
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      size: file.size,
+      sha256: await hashFile(file.path),
+    })),
+  );
+
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify({ data, files }))
+    .digest("hex");
 }
 
 type FileCreateEntry = Exclude<
@@ -331,6 +374,167 @@ function buildResourceUploadJobs(
   });
 }
 
+type TopicUploadRecoveryResult = {
+  videoFailed: boolean;
+  failedResourceIds: string[];
+};
+
+/**
+ * A repeated create request must never create a second topic. It can, however,
+ * supply fresh staged files to recover uploads whose previous queue delivery
+ * failed. Existing active jobs retain ownership of their original staged file.
+ */
+async function resumeExistingTopicUploads(
+  topic: TopicWithAssets,
+  data: CreateTopicInput,
+  videoFile: Express.Multer.File | undefined,
+  resourceFiles: Express.Multer.File[],
+  unqueuedFilePaths: Set<string>,
+): Promise<TopicUploadRecoveryResult> {
+  let videoFailed = false;
+  const failedResourceIds: string[] = [];
+
+  // Validate the complete persisted resource snapshot before enqueueing any
+  // recovery job, so a stale/edited topic cannot produce partial side effects.
+  if (topic.resources.length !== data.resources.length) {
+    throw conflict(
+      "This idempotency key belongs to a topic whose resource list has changed.",
+    );
+  }
+
+  for (let index = 0; index < data.resources.length; index++) {
+    const entry = data.resources[index];
+    const resource = topic.resources[index];
+
+    if (
+      resource.type !== entry.type ||
+      resource.title !== entry.title ||
+      (entry.type === "LINK" && resource.url !== entry.url) ||
+      (entry.type !== "LINK" && (!resource.storageKey || !resource.mimeType))
+    ) {
+      throw conflict(
+        "This idempotency key belongs to a topic whose resource list has changed.",
+      );
+    }
+  }
+
+  const requestedFileEntries = data.resources.filter(
+    (resource) => resource.type !== "LINK",
+  );
+  const persistedFileResources = topic.resources.filter(
+    (resource) => resource.type !== ResourceType.LINK,
+  );
+
+  if (
+    requestedFileEntries.length !== resourceFiles.length ||
+    persistedFileResources.length !== resourceFiles.length
+  ) {
+    throw conflict(
+      "This idempotency key belongs to a topic whose resource list has changed.",
+    );
+  }
+
+  if (videoFile) {
+    if (topic.contentType !== "VIDEO" || !topic.videoAsset) {
+      await cleanupTempFiles([videoFile]);
+      unqueuedFilePaths.delete(videoFile.path);
+    } else {
+      // Read the current DB state, not only the snapshot loaded before the
+      // retry. A worker may have completed or failed between those operations.
+      const currentVideoStatus = await repo.prepareVideoAssetForRetry(topic.id);
+
+      if (currentVideoStatus !== "QUEUED") {
+        await cleanupTempFiles([videoFile]);
+        unqueuedFilePaths.delete(videoFile.path);
+      } else {
+        try {
+          const queued = await reenqueueVideoProcessing({
+            topicId: topic.id,
+            filePath: videoFile.path,
+            bunnyTitle: data.title,
+          });
+
+          if (queued) {
+            unqueuedFilePaths.delete(videoFile.path);
+          } else {
+            await cleanupTempFiles([videoFile]);
+            unqueuedFilePaths.delete(videoFile.path);
+          }
+        } catch (error) {
+          await repo.recordVideoAssetFailure(
+            topic.id,
+            "Video upload could not be queued. Please retry the same create request.",
+          ).catch((dbError: unknown) =>
+            logger.error("Failed to persist video enqueue failure", {
+              topicId: topic.id,
+              error: dbError instanceof Error ? dbError.message : String(dbError),
+            }),
+          );
+          await cleanupTempFiles([videoFile]);
+          unqueuedFilePaths.delete(videoFile.path);
+          videoFailed = true;
+          logger.error("Failed to re-enqueue topic video", {
+            topicId: topic.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+  }
+
+  for (let index = 0; index < resourceFiles.length; index++) {
+    const file = resourceFiles[index];
+    const resource = persistedFileResources[index];
+
+    // Refresh state and atomically move FAILED back to QUEUED before
+    // deciding whether a replacement upload is needed.
+    const currentResourceStatus = await repo.prepareResourceForRetry(resource.id);
+
+    if (currentResourceStatus !== "QUEUED") {
+      await cleanupTempFiles([file]);
+      unqueuedFilePaths.delete(file.path);
+      continue;
+    }
+
+    try {
+      const queued = await reenqueueResourceUpload({
+        resourceId: resource.id,
+        topicId: topic.id,
+        storageKey: resource.storageKey!,
+        filePath: file.path,
+        mimeType: resource.mimeType!,
+      });
+
+      if (queued) {
+        unqueuedFilePaths.delete(file.path);
+      } else {
+        await cleanupTempFiles([file]);
+        unqueuedFilePaths.delete(file.path);
+      }
+    } catch (error) {
+      failedResourceIds.push(resource.id);
+      await repo.recordResourceFailure(
+        resource.id,
+        "Upload could not be queued. Please retry the same create request.",
+      ).catch((dbError: unknown) =>
+        logger.error("Failed to persist resource enqueue failure", {
+          resourceId: resource.id,
+          error: dbError instanceof Error ? dbError.message : String(dbError),
+        }),
+      );
+      await cleanupTempFiles([file]);
+      unqueuedFilePaths.delete(file.path);
+      logger.error("Failed to re-enqueue topic resource", {
+        topicId: topic.id,
+        resourceId: resource.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return { videoFailed, failedResourceIds };
+}
+
 async function safeDeleteStorageKeys(keys: string[]): Promise<void> {
   if (keys.length === 0) return;
 
@@ -362,6 +566,45 @@ export const createTopic = async (
     const allTempFiles = [...(videoFile ? [videoFile] : []), ...resourceFiles];
     const unqueuedFilePaths = new Set(allTempFiles.map((file) => file.path));
 
+    let idempotencyFingerprint: string | undefined;
+
+    const replayExisting = async (
+      record: repo.TopicCreateIdempotencyRecord,
+      fingerprint: string,
+    ): Promise<TopicWithAssets> => {
+      if (record.fingerprint !== fingerprint) {
+        throw conflict(
+          "This Idempotency-Key has already been used with a different topic payload.",
+        );
+      }
+
+      const recovery = await resumeExistingTopicUploads(
+        record.topic,
+        data,
+        videoFile,
+        resourceFiles,
+        unqueuedFilePaths,
+      );
+
+      if (recovery.videoFailed || recovery.failedResourceIds.length > 0) {
+        throw serviceUnavailable(
+          "The topic exists, but one or more uploads could not be queued. Retry the same request with the same Idempotency-Key.",
+          {
+            topicId: record.topic.id,
+            videoFailed: recovery.videoFailed,
+            failedResourceIds: recovery.failedResourceIds,
+          },
+        );
+      }
+
+      const refreshed = await repo.findTopicByCreateIdempotency(
+        moduleId,
+        actor.id,
+        idempotencyKey!,
+      );
+      return refreshed?.topic ?? record.topic;
+    };
+
     try {
       const module = await repo.findModuleForTopicWrite(moduleId);
       if (!module) {
@@ -369,19 +612,35 @@ export const createTopic = async (
       }
       assertCourseWriteAccess(actor, module.instructorId, "create");
 
-      if (idempotencyKey) {
-        const existing = await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
-        if (existing) {
-          await cleanupTempFiles(allTempFiles);
-          unqueuedFilePaths.clear();
-          return existing;
-        }
-      }
-
       if (videoFile && data.contentType !== "VIDEO") {
         throw badRequest("Video uploads are only available for video topics");
       }
       if (videoFile) await validateUploadedVideoFile(videoFile);
+
+      if (idempotencyKey) {
+        if (
+          idempotencyKey.length > 255 ||
+          idempotencyKey.trim() !== idempotencyKey
+        ) {
+          throw badRequest(
+            "Idempotency-Key must be 1–255 characters without surrounding whitespace",
+          );
+        }
+
+        idempotencyFingerprint = await fingerprintTopicCreateRequest(
+          data,
+          videoFile,
+          resourceFiles,
+        );
+        const existing = await repo.findTopicByCreateIdempotency(
+          moduleId,
+          actor.id,
+          idempotencyKey,
+        );
+        if (existing) {
+          return await replayExisting(existing, idempotencyFingerprint!);
+        }
+      }
 
       const topicId = crypto.randomUUID();
       const resolvedResources = await buildResolvedResourcesForCreate(
@@ -390,37 +649,71 @@ export const createTopic = async (
         resourceFiles,
       );
 
-      const topic = await repo.createTopic(
-        moduleId,
-        {
-          title: data.title,
-          contentType: data.contentType,
-          contentBody: data.contentBody,
-          contentUrl: data.contentUrl,
-          position: data.position,
-        },
-        resolvedResources,
-        idempotencyKey,
-        topicId,
-      );
+      let topic: TopicWithAssets;
 
-      // A concurrent request may have won the unique idempotency constraint.
-      // Never enqueue this request's files against the winning topic.
-      if (topic.id !== topicId) {
-        await cleanupTempFiles(allTempFiles);
-        unqueuedFilePaths.clear();
-        return topic;
+      try {
+        topic = await repo.createTopic(
+          moduleId,
+          {
+            title: data.title,
+            contentType: data.contentType,
+            contentBody: data.contentBody,
+            contentUrl: data.contentUrl,
+            position: data.position,
+          },
+          resolvedResources,
+          idempotencyKey,
+          topicId,
+          idempotencyKey ? actor.id : undefined,
+          idempotencyFingerprint,
+        );
+      } catch (error) {
+        if (
+          !idempotencyKey ||
+          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          error.code !== "P2002"
+        ) {
+          throw error;
+        }
+
+        const concurrent = await repo.findTopicByCreateIdempotency(
+          moduleId,
+          actor.id,
+          idempotencyKey,
+        );
+        if (!concurrent) throw error;
+
+        return await replayExisting(concurrent, idempotencyFingerprint!);
       }
 
       await invalidateTopicList(moduleId);
 
       if (videoFile) {
-        await enqueueVideoProcessing({
-          topicId: topic.id,
-          filePath: videoFile.path,
-          bunnyTitle: data.title,
-        });
-        unqueuedFilePaths.delete(videoFile.path);
+        try {
+          await enqueueVideoProcessing({
+            topicId: topic.id,
+            filePath: videoFile.path,
+            bunnyTitle: data.title,
+          });
+          unqueuedFilePaths.delete(videoFile.path);
+        } catch (error) {
+          await repo.recordVideoAssetFailure(
+            topic.id,
+            "Upload could not be queued. Please retry the same create request.",
+          ).catch((dbError: unknown) =>
+            logger.error("Failed to persist video enqueue failure", {
+              topicId: topic.id,
+              error: dbError instanceof Error ? dbError.message : String(dbError),
+            }),
+          );
+          await cleanupTempFiles([videoFile]);
+          unqueuedFilePaths.delete(videoFile.path);
+
+          throw serviceUnavailable(
+            "The topic was created, but its video upload could not be queued. Retry the same request with the same Idempotency-Key.",
+            { topicId: topic.id, videoFailed: true },
+          );
+        }
       }
 
       const fileResources = resolvedResources.filter(
@@ -429,12 +722,19 @@ export const createTopic = async (
 
       if (fileResources.length > 0) {
         const jobs = buildResourceUploadJobs(fileResources, resourceFiles, topic.id);
-        await enqueueResourceUploads(jobs);
+        const failedResourceIds = await enqueueResourceUploads(jobs);
 
-        // The batch helper owns staged-file cleanup for accepted and failed
-        // jobs. The request must not unlink payloads a worker may consume.
+        // The queue helper owns staged-file cleanup for failed jobs; workers
+        // own accepted files. The request must never unlink either category.
         for (const file of resourceFiles) {
           unqueuedFilePaths.delete(file.path);
+        }
+
+        if (failedResourceIds.length > 0) {
+          throw serviceUnavailable(
+            "The topic was created, but one or more resource uploads could not be queued. Retry the same request with the same Idempotency-Key.",
+            { topicId: topic.id, failedResourceIds },
+          );
         }
       }
 
@@ -511,8 +811,15 @@ export const updateTopic = async (
             mimeType: operation.record.mimeType ?? newResourceFiles[index].mimetype,
           }));
 
-          await enqueueResourceUploads(jobs);
+          const failedResourceIds = await enqueueResourceUploads(jobs);
           for (const file of newResourceFiles) unqueuedFilePaths.delete(file.path);
+
+          if (failedResourceIds.length > 0) {
+            throw serviceUnavailable(
+              "The topic was updated, but one or more resource uploads could not be queued.",
+              { topicId: id, failedResourceIds },
+            );
+          }
         }
       }
 

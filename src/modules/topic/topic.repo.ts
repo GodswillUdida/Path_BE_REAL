@@ -210,30 +210,36 @@ export async function nextTopicPosition(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// IDEMPOTENCY (VideoAsset)
+// IDEMPOTENCY
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function findTopicByVideoIdempotencyKey(
+export type TopicCreateIdempotencyRecord = {
+  topic: TopicWithAssets;
+  fingerprint: string | null;
+};
+
+export async function findTopicByCreateIdempotency(
+  moduleId: string,
+  actorId: string,
   idempotencyKey: string,
-): Promise<TopicWithAssets | null> {
-  const topic = await prisma.topic.findUnique({
-    where: { idempotencyKey },
-    select: TOPIC_LIST_SELECT,
+): Promise<TopicCreateIdempotencyRecord | null> {
+  const record = await prisma.topic.findFirst({
+    where: {
+      moduleId,
+      idempotencyActorId: actorId,
+      idempotencyKey,
+      deletedAt: null,
+    },
+    select: {
+      ...TOPIC_LIST_SELECT,
+      idempotencyFingerprint: true,
+    },
   });
-  if (topic) return topic;
 
-  // Backward compatibility for idempotency keys persisted before Topic owned
-  // the unique key directly.
-  const legacyAsset = await prisma.videoAsset.findUnique({
-    where: { idempotencyKey },
-    select: { topicId: true },
-  });
-  if (!legacyAsset) return null;
+  if (!record) return null;
 
-  return prisma.topic.findFirst({
-    where: { id: legacyAsset.topicId, deletedAt: null },
-    select: TOPIC_LIST_SELECT,
-  });
+  const { idempotencyFingerprint, ...topic } = record;
+  return { topic, fingerprint: idempotencyFingerprint };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -263,11 +269,15 @@ export async function insertTopicWithVideoAsset(
   idempotencyKey: string | undefined,
   tx: Prisma.TransactionClient,
   topicId?: string,
+  idempotencyActorId?: string,
+  idempotencyFingerprint?: string,
 ): Promise<TopicWithAssets> {
   return tx.topic.create({
     data: {
       ...(topicId ? { id: topicId } : {}),
       idempotencyKey: idempotencyKey ?? null,
+      idempotencyActorId: idempotencyActorId ?? null,
+      idempotencyFingerprint: idempotencyFingerprint ?? null,
       title: data.title,
       contentType: data.contentType,
       contentBody: data.contentBody ?? null,
@@ -302,6 +312,8 @@ export async function createTopic(
   resolvedResources: ResolvedResourceRecord[],
   idempotencyKey?: string,
   topicId?: string,
+  idempotencyActorId?: string,
+  idempotencyFingerprint?: string,
 ): Promise<TopicWithAssets> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -318,6 +330,8 @@ export async function createTopic(
           idempotencyKey,
           tx,
           topicId,
+          idempotencyActorId,
+          idempotencyFingerprint,
         );
       });
     } catch (err) {
@@ -326,11 +340,6 @@ export async function createTopic(
         err.code !== "P2002"
       ) {
         throw err;
-      }
-
-      if (idempotencyKey) {
-        const existing = await findTopicByVideoIdempotencyKey(idempotencyKey);
-        if (existing) return existing;
       }
 
       if (attempt === 1) throw err;
@@ -503,6 +512,21 @@ export async function clearVideoAssetProviderAssetId(
   });
 }
 
+export async function prepareVideoAssetForRetry(
+  topicId: string,
+): Promise<VideoStatus | null> {
+  await prisma.videoAsset.updateMany({
+    where: { topicId, status: "FAILED" },
+    data: { status: "QUEUED", lastError: null },
+  });
+
+  const asset = await prisma.videoAsset.findUnique({
+    where: { topicId },
+    select: { status: true },
+  });
+  return asset?.status ?? null;
+}
+
 export async function recordVideoAssetFailure(
   topicId: string,
   errorMessage: string,
@@ -552,6 +576,21 @@ export async function markResourceReady(
   });
  
   return count > 0;
+}
+
+export async function prepareResourceForRetry(
+  id: string,
+): Promise<ResourceStatus | null> {
+  await prisma.topicResource.updateMany({
+    where: { id, status: "FAILED", topic: { deletedAt: null } },
+    data: { status: "QUEUED", lastError: null, readyAt: null },
+  });
+
+  const resource = await prisma.topicResource.findFirst({
+    where: { id, topic: { deletedAt: null } },
+    select: { status: true },
+  });
+  return resource?.status ?? null;
 }
 
 export async function recordResourceFailure(

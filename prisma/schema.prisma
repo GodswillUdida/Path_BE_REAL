@@ -571,7 +571,11 @@ enum TopicContentType {
 
 model Topic {
   id String @id @default(uuid())
-  idempotencyKey String? @unique
+
+  // Idempotency is scoped to the creating actor and module.
+  idempotencyKey         String?
+  idempotencyActorId     String?
+  idempotencyFingerprint String?
 
   contentType TopicContentType @default(VIDEO)
   contentBody String?
@@ -619,6 +623,7 @@ model Topic {
 
   @@unique([moduleId, slug])
   @@unique([moduleId, position])
+  @@unique([moduleId, idempotencyActorId, idempotencyKey])
   @@index([moduleId, deletedAt, position])
 }
 

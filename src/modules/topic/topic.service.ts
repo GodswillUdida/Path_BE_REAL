@@ -435,35 +435,24 @@ async function resumeExistingTopicUploads(
   }
 
   if (videoFile) {
-    const videoStatus = topic.videoAsset?.status;
-
-    if (
-      topic.contentType !== "VIDEO" ||
-      !topic.videoAsset ||
-      videoStatus === "READY" ||
-      videoStatus === "UPLOADED" ||
-      videoStatus === "PROCESSING"
-    ) {
+    if (topic.contentType !== "VIDEO" || !topic.videoAsset) {
       await cleanupTempFiles([videoFile]);
       unqueuedFilePaths.delete(videoFile.path);
     } else {
+      // Read the current DB state, not only the snapshot loaded before the
+      // retry. A worker may have completed or failed between those operations.
       const currentVideoStatus = await repo.prepareVideoAssetForRetry(topic.id);
 
-      if (
-        currentVideoStatus === null ||
-        currentVideoStatus === "READY" ||
-        currentVideoStatus === "UPLOADED" ||
-        currentVideoStatus === "PROCESSING"
-      ) {
+      if (currentVideoStatus !== "QUEUED") {
         await cleanupTempFiles([videoFile]);
         unqueuedFilePaths.delete(videoFile.path);
       } else {
         try {
           const queued = await reenqueueVideoProcessing({
-          topicId: topic.id,
-          filePath: videoFile.path,
-          bunnyTitle: data.title,
-        });
+            topicId: topic.id,
+            filePath: videoFile.path,
+            bunnyTitle: data.title,
+          });
 
           if (queued) {
             unqueuedFilePaths.delete(videoFile.path);
@@ -473,16 +462,16 @@ async function resumeExistingTopicUploads(
           }
         } catch (error) {
           await repo.recordVideoAssetFailure(
-          topic.id,
-          "Video upload could not be queued. Please retry the same create request.",
-        ).catch((dbError: unknown) =>
-          logger.error("Failed to persist video enqueue failure", {
-            topicId: topic.id,
-            error: dbError instanceof Error ? dbError.message : String(dbError),
-          }),
-        );
-        await cleanupTempFiles([videoFile]);
-        unqueuedFilePaths.delete(videoFile.path);
+            topic.id,
+            "Video upload could not be queued. Please retry the same create request.",
+          ).catch((dbError: unknown) =>
+            logger.error("Failed to persist video enqueue failure", {
+              topicId: topic.id,
+              error: dbError instanceof Error ? dbError.message : String(dbError),
+            }),
+          );
+          await cleanupTempFiles([videoFile]);
+          unqueuedFilePaths.delete(videoFile.path);
           videoFailed = true;
           logger.error("Failed to re-enqueue topic video", {
             topicId: topic.id,
@@ -497,15 +486,8 @@ async function resumeExistingTopicUploads(
     const file = resourceFiles[index];
     const resource = persistedFileResources[index];
 
-    if (
-      resource.status === "READY" ||
-      resource.status === "PROCESSING"
-    ) {
-      await cleanupTempFiles([file]);
-      unqueuedFilePaths.delete(file.path);
-      continue;
-    }
-
+    // Refresh state and atomically move FAILED back to QUEUED before
+    // deciding whether a replacement upload is needed.
     const currentResourceStatus = await repo.prepareResourceForRetry(resource.id);
 
     if (currentResourceStatus !== "QUEUED") {

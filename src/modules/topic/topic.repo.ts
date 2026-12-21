@@ -31,6 +31,9 @@ type TopicDbClient = Prisma.TransactionClient | typeof prisma;
 export const TOPIC_LIST_SELECT = {
   id: true,
   title: true,
+  contentType: true,
+  contentBody: true,
+  contentUrl: true,
   slug: true,
   moduleId: true,
   position: true,
@@ -240,7 +243,7 @@ function buildResourceCreateData(records: ResolvedResourceRecord[]) {
 }
 
 export async function insertTopicWithVideoAsset(
-  data: { title: string },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string },
   moduleId: string,
   slug: string,
   position: number,
@@ -253,6 +256,9 @@ export async function insertTopicWithVideoAsset(
     data: {
       ...(topicId ? { id: topicId } : {}),
       title: data.title,
+      contentType: data.contentType,
+      contentBody: data.contentBody ?? null,
+      contentUrl: data.contentUrl ?? null,
       slug,
       moduleId,
       position,

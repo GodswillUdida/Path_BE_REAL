@@ -125,6 +125,7 @@ export async function findTopicForWrite(id: string): Promise<{
   slug: string;
   moduleId: string;
   title: string;
+  contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF";
   courseInstructorId: string | null;
 } | null> {
   const topic = await prisma.topic.findFirst({
@@ -134,6 +135,7 @@ export async function findTopicForWrite(id: string): Promise<{
       slug: true,
       moduleId: true,
       title: true,
+      contentType: true,
       module: {
         select: {
           deletedAt: true,
@@ -150,6 +152,7 @@ export async function findTopicForWrite(id: string): Promise<{
     slug: topic.slug,
     moduleId: topic.moduleId,
     title: topic.title,
+    contentType: topic.contentType,
     courseInstructorId: topic.module.course.instructorId,
   };
 }

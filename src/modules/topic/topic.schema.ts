@@ -89,8 +89,18 @@ export const moduleParamsSchema = z.object({
 
 export const createTopicSchema = z.object({
   title: z.string().min(2, "Title too short").max(200).trim(),
+  contentType: z.enum(["VIDEO", "ARTICLE", "FILE", "URL", "PDF"]).default("VIDEO"),
+  contentBody: z.string().max(100_000).optional(),
+  contentUrl: z.string().url().optional(),
   position: z.coerce.number().int().min(0).optional(),
   resources: zJsonArray(topicResourceCreateEntrySchema).optional().default([]),
+}).superRefine((value, ctx) => {
+  if (value.contentType === "ARTICLE" && !value.contentBody?.trim()) {
+    ctx.addIssue({ code: "custom", path: ["contentBody"], message: "Article content is required" });
+  }
+  if (value.contentType === "URL" && !value.contentUrl) {
+    ctx.addIssue({ code: "custom", path: ["contentUrl"], message: "A valid URL is required" });
+  }
 });
 
 export const updateTopicSchema = z.object({

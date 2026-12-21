@@ -216,13 +216,22 @@ export async function nextTopicPosition(
 export async function findTopicByVideoIdempotencyKey(
   idempotencyKey: string,
 ): Promise<TopicWithAssets | null> {
-  const asset = await prisma.videoAsset.findUnique({
+  const topic = await prisma.topic.findUnique({
+    where: { idempotencyKey },
+    select: TOPIC_LIST_SELECT,
+  });
+  if (topic) return topic;
+
+  // Backward compatibility for idempotency keys persisted before Topic owned
+  // the unique key directly.
+  const legacyAsset = await prisma.videoAsset.findUnique({
     where: { idempotencyKey },
     select: { topicId: true },
   });
-  if (!asset) return null;
+  if (!legacyAsset) return null;
+
   return prisma.topic.findFirst({
-    where: { id: asset.topicId, deletedAt: null },
+    where: { id: legacyAsset.topicId, deletedAt: null },
     select: TOPIC_LIST_SELECT,
   });
 }
@@ -258,6 +267,7 @@ export async function insertTopicWithVideoAsset(
   return tx.topic.create({
     data: {
       ...(topicId ? { id: topicId } : {}),
+      idempotencyKey: idempotencyKey ?? null,
       title: data.title,
       contentType: data.contentType,
       contentBody: data.contentBody ?? null,
@@ -270,7 +280,6 @@ export async function insertTopicWithVideoAsset(
           create: {
             provider: "BUNNY",
             status: "QUEUED",
-            idempotencyKey: idempotencyKey ?? null,
           },
         },
       } : {}),

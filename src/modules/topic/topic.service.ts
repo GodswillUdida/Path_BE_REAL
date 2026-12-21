@@ -484,8 +484,18 @@ export const createTopicVideoUploadCredentials = async (
     if (!existing || existing.status !== 0) throw badRequest("This topic already has an upload in progress or a completed video");
   } else {
     const created = await BunnyClient.createVideo(topic.title);
-    videoId = created.guid;
-    await repo.setVideoAssetProviderAssetId(topicId, videoId);
+    const claimed = await repo.claimVideoAssetProviderAssetId(topicId, created.guid);
+    if (claimed) {
+      videoId = created.guid;
+    } else {
+      await BunnyClient.deleteVideo(created.guid);
+      videoId = await repo.findVideoAssetProviderId(topicId);
+      if (!videoId) throw new Error("Could not claim Bunny video asset for this topic");
+      const existing = await BunnyClient.getVideo(videoId);
+      if (!existing || existing.status !== 0) {
+        throw badRequest("This topic already has an upload in progress or a completed video");
+      }
+    }
   }
   const expirationTime = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
   const signature = crypto.createHash("sha256").update(`${LIBRARY_ID}${apiKey}${expirationTime}${videoId}`).digest("hex");

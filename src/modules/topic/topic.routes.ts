@@ -43,6 +43,13 @@ router.post(
 // POST /api/topics/module/:moduleId
 // ─────────────────────────────────────────────────────────────────────────────
 
+router.post(
+  "/:id/video-upload",
+  authGuard,
+  staff,
+  ctrl.createVideoUploadCredentialsController,
+);
+
 router.get(
   "/:moduleId",
   ctrl.listTopicsController,

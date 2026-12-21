@@ -484,6 +484,7 @@ export const createTopicVideoUploadCredentials = async (
   }
   const topic = await repo.findTopicForWrite(topicId);
   if (!topic) throw notFound("Topic not found");
+  if (topic.contentType !== "VIDEO") throw badRequest("TUS uploads are only available for video topics");
   if (role === "instructor" && topic.courseInstructorId !== userId) throw forbidden("You do not own this course");
   const apiKey = process.env.BUNNY_STREAM_API_KEY;
   if (!LIBRARY_ID || !apiKey) throw new Error("Bunny Stream upload is not configured");

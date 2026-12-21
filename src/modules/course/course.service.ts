@@ -64,7 +64,6 @@ import { enqueueCourseVideoProcessing } from "./course.queue";
 
 export type CreateCourseParams = {
   data: CreateCourseInput;
-  actorId: string;
   actorRole: string;
   // NEW: explicit, separate from `data` — see schema-change note #1 above.
   // Optional because standalone course creation (no program) is valid.
@@ -205,7 +204,6 @@ async function assertCanManageCourse(
 
 export async function createCourse({
   data,
-  actorId,
   actorRole,
   programId,
   thumbnailFile,

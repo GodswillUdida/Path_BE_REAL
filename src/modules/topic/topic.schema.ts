@@ -97,7 +97,7 @@ export const createTopicSchema = z.object({
   title: z.string().min(2, "Title too short").max(200).trim(),
   contentType: z.enum(["VIDEO", "ARTICLE", "FILE", "URL", "PDF"]).default("VIDEO"),
   contentBody: z.string().max(100_000).optional(),
-  contentUrl: z.string().url().optional(),
+  contentUrl: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "URL must use HTTP or HTTPS").optional(),
   position: z.coerce.number().int().min(0).optional(),
   resources: zJsonArray(topicResourceCreateEntrySchema).optional().default([]),
 }).superRefine((value, ctx) => {

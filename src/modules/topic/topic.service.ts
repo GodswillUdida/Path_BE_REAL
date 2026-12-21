@@ -487,7 +487,6 @@ async function resumeExistingTopicUploads(
 
   for (let index = 0; index < resourceFiles.length; index++) {
     const file = resourceFiles[index];
-    const entry = requestedFileEntries[index];
     const resource = persistedFileResources[index];
 
     if (

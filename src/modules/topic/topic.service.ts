@@ -53,6 +53,20 @@ import { getBunnyConfig } from "@/config/bunny.config";
 
 const SIGNED_URL_TTL_SECONDS = 10 * 60;
 
+type TopicActor = { id: string; role: string };
+
+function assertCourseWriteAccess(
+  actor: TopicActor,
+  instructorId: string | null,
+  action: string,
+): void {
+  if (actor.role === "admin" || actor.role === "superadmin") return;
+  if (actor.role !== "instructor" || instructorId !== actor.id) {
+    throw forbidden(`You do not have permission to ${action} topics on this course`);
+  }
+}
+
+
 type BunnyStatus = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 const BUNNY_STATUS_TO_VIDEO_STATUS: Partial<Record<BunnyStatus, VideoStatus>> = {
@@ -341,13 +355,20 @@ export const createTopic = async (
   data: CreateTopicInput,
   videoFile: Express.Multer.File | undefined,
   resourceFiles: Express.Multer.File[] = [],
-  idempotencyKey?: string,
+  idempotencyKey: string | undefined,
+  actor: TopicActor,
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
     const allTempFiles = [...(videoFile ? [videoFile] : []), ...resourceFiles];
     const unqueuedFilePaths = new Set(allTempFiles.map((file) => file.path));
 
     try {
+      const module = await repo.findModuleForTopicWrite(moduleId);
+      if (!module) {
+        throw notFound("Module not found or associated course is archived");
+      }
+      assertCourseWriteAccess(actor, module.instructorId, "create");
+
       if (idempotencyKey) {
         const existing = await repo.findTopicByVideoIdempotencyKey(idempotencyKey);
         if (existing) {
@@ -361,11 +382,6 @@ export const createTopic = async (
         throw badRequest("Video uploads are only available for video topics");
       }
       if (videoFile) await validateUploadedVideoFile(videoFile);
-
-      const module = await repo.findModuleForTopicWrite(moduleId);
-      if (!module) {
-        throw notFound("Module not found or associated course is archived");
-      }
 
       const topicId = crypto.randomUUID();
       const resolvedResources = await buildResolvedResourcesForCreate(
@@ -446,11 +462,16 @@ export const updateTopic = async (
   id: string,
   data: UpdateTopicInput,
   newResourceFiles: Express.Multer.File[] = [],
+  actor: TopicActor,
 ): Promise<void> => {
   return withMetrics("topic.update", async () => {
     const unqueuedFilePaths = new Set(newResourceFiles.map((file) => file.path));
 
     try {
+      const existing = await repo.findTopicForWrite(id);
+      if (!existing) throw notFound("Topic not found");
+      assertCourseWriteAccess(actor, existing.courseInstructorId, "update");
+
       if (data.resources === undefined && newResourceFiles.length > 0) {
         throw badRequest("Resource files provided without resource operations");
       }
@@ -509,10 +530,11 @@ export const updateTopic = async (
 // DELETE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const deleteTopic = async (id: string): Promise<boolean> => {
+export const deleteTopic = async (id: string, actor: TopicActor): Promise<boolean> => {
   return withMetrics("topic.delete", async () => {
     const existing = await repo.findTopicForWrite(id);
     if (!existing) throw notFound("Topic not found");
+    assertCourseWriteAccess(actor, existing.courseInstructorId, "delete");
 
     // Soft-deleted topics remain recoverable. Retain Bunny Storage and Stream
     // objects until the retention purge hard-deletes the database record.

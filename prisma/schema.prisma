@@ -752,6 +752,7 @@ model VideoAsset {
 // ============================================================
 
 enum ResourceType {
+  FILE
   PDF
   EXCEL
   WORD

@@ -394,6 +394,46 @@ async function resumeExistingTopicUploads(
   let videoFailed = false;
   const failedResourceIds: string[] = [];
 
+  // Validate the complete persisted resource snapshot before enqueueing any
+  // recovery job, so a stale/edited topic cannot produce partial side effects.
+  if (topic.resources.length !== data.resources.length) {
+    throw conflict(
+      "This idempotency key belongs to a topic whose resource list has changed.",
+    );
+  }
+
+  for (let index = 0; index < data.resources.length; index++) {
+    const entry = data.resources[index];
+    const resource = topic.resources[index];
+
+    if (
+      resource.type !== entry.type ||
+      resource.title !== entry.title ||
+      (entry.type === "LINK" && resource.url !== entry.url) ||
+      (entry.type !== "LINK" && (!resource.storageKey || !resource.mimeType))
+    ) {
+      throw conflict(
+        "This idempotency key belongs to a topic whose resource list has changed.",
+      );
+    }
+  }
+
+  const requestedFileEntries = data.resources.filter(
+    (resource) => resource.type !== "LINK",
+  );
+  const persistedFileResources = topic.resources.filter(
+    (resource) => resource.type !== ResourceType.LINK,
+  );
+
+  if (
+    requestedFileEntries.length !== resourceFiles.length ||
+    persistedFileResources.length !== resourceFiles.length
+  ) {
+    throw conflict(
+      "This idempotency key belongs to a topic whose resource list has changed.",
+    );
+  }
+
   if (videoFile) {
     const videoStatus = topic.videoAsset?.status;
 
@@ -445,38 +485,14 @@ async function resumeExistingTopicUploads(
     }
   }
 
-  const requestedFileEntries = data.resources.filter(
-    (resource) => resource.type !== "LINK",
-  );
-  const persistedFileResources = topic.resources.filter(
-    (resource) => resource.type !== ResourceType.LINK,
-  );
-
-  if (
-    requestedFileEntries.length !== resourceFiles.length ||
-    persistedFileResources.length !== resourceFiles.length
-  ) {
-    throw conflict(
-      "This idempotency key belongs to a topic whose resource list has changed.",
-    );
-  }
-
   for (let index = 0; index < resourceFiles.length; index++) {
     const file = resourceFiles[index];
     const entry = requestedFileEntries[index];
     const resource = persistedFileResources[index];
 
-    if (resource.type !== entry.type || resource.title !== entry.title) {
-      throw conflict(
-        "This idempotency key belongs to a topic whose resource list has changed.",
-      );
-    }
-
     if (
       resource.status === "READY" ||
-      resource.status === "PROCESSING" ||
-      !resource.storageKey ||
-      !resource.mimeType
+      resource.status === "PROCESSING"
     ) {
       await cleanupTempFiles([file]);
       unqueuedFilePaths.delete(file.path);
@@ -609,8 +625,13 @@ export const createTopic = async (
       if (videoFile) await validateUploadedVideoFile(videoFile);
 
       if (idempotencyKey) {
-        if (idempotencyKey.length > 255 || idempotencyKey.trim() !== idempotencyKey) {
-          throw badRequest("Idempotency-Key must be 1–255 characters without surrounding whitespace");
+        if (
+          idempotencyKey.length > 255 ||
+          idempotencyKey.trim() !== idempotencyKey
+        ) {
+          throw badRequest(
+            "Idempotency-Key must be 1–255 characters without surrounding whitespace",
+          );
         }
 
         idempotencyFingerprint = await fingerprintTopicCreateRequest(
@@ -623,7 +644,9 @@ export const createTopic = async (
           actor.id,
           idempotencyKey,
         );
-        if (existing) return await replayExisting(existing, idempotencyFingerprint!);
+        if (existing) {
+          return await replayExisting(existing, idempotencyFingerprint!);
+        }
       }
 
       const topicId = crypto.randomUUID();
@@ -737,6 +760,7 @@ export const createTopic = async (
     }
   });
 };
+
 // ─────────────────────────────────────────────────────────────────────────────
 // UPDATE
 // ─────────────────────────────────────────────────────────────────────────────

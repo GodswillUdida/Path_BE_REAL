@@ -51,12 +51,12 @@ router.post(
 );
 
 router.get(
-  "/:moduleId",
+  "/module/:moduleId",
   ctrl.listTopicsController,
 );
 
 router.post(
-  "/topics/:moduleId",
+  "/module/:moduleId",
   createTopicRateLimiter,
   authGuard,
   staff,

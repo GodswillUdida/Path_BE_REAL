@@ -442,10 +442,6 @@ export const createTopic = async (
 // UPDATE
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ─────────────────────────────────────────────────────────────────────────────
-// UPDATE
-// ─────────────────────────────────────────────────────────────────────────────
-
 export const updateTopic = async (
   id: string,
   data: UpdateTopicInput,
@@ -513,10 +509,6 @@ export const updateTopic = async (
 // DELETE
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ─────────────────────────────────────────────────────────────────────────────
-// DELETE
-// ─────────────────────────────────────────────────────────────────────────────
-
 export const deleteTopic = async (id: string): Promise<boolean> => {
   return withMetrics("topic.delete", async () => {
     const existing = await repo.findTopicForWrite(id);
@@ -535,10 +527,6 @@ export const deleteTopic = async (id: string): Promise<boolean> => {
     return true;
   });
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// LIST
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LIST
@@ -609,13 +597,22 @@ export const createTopicVideoUploadCredentials = async (
       if (claimed) {
         videoId = created.guid;
       } else {
-        await BunnyClient.deleteVideo(created.guid).catch((error: unknown) => {
-          logger.warn("Failed to delete losing Bunny video asset after claim race", {
-            topicId,
-            videoGuid: created.guid,
-            error: error instanceof Error ? error.message : String(error),
+        await BunnyClient.deleteVideo(created.guid)
+          .then((deleted) => {
+            if (!deleted) {
+              logger.warn("Bunny did not confirm deletion of losing video asset", {
+                topicId,
+                videoGuid: created.guid,
+              });
+            }
+          })
+          .catch((error: unknown) => {
+            logger.warn("Failed to delete losing Bunny video asset after claim race", {
+              topicId,
+              videoGuid: created.guid,
+              error: error instanceof Error ? error.message : String(error),
+            });
           });
-        });
 
         videoId = await repo.findVideoAssetProviderId(topicId);
         if (!videoId) throw new Error("Could not claim Bunny video asset for this topic");
@@ -644,9 +641,6 @@ export const createTopicVideoUploadCredentials = async (
     };
   });
 };
-
-// SIGNED PLAYBACK
-// ─────────────────────────────────────────────────────────────────────────────
 
 // SIGNED PLAYBACK
 // ─────────────────────────────────────────────────────────────────────────────
@@ -684,10 +678,6 @@ export const generateSignedPlaybackUrl = async (
     return `https://iframe.mediadelivery.net/embed/${libraryId}/${providerAssetId}?token=${token}&expires=${expires}`;
   });
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// BUNNY WEBHOOK
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BUNNY WEBHOOK

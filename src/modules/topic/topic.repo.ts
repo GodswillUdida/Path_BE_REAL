@@ -286,7 +286,7 @@ export async function insertTopicWithVideoAsset(
  */
 export async function createTopic(
   moduleId: string,
-  data: { title: string; position?: number },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string; position?: number },
   resolvedResources: ResolvedResourceRecord[],
   idempotencyKey?: string,
   topicId?: string,

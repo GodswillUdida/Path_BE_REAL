@@ -1,5 +1,5 @@
 name: Backend CI
-# Validate generated Prisma types and the production TypeScript build.
+# Validate generated Prisma types, topic API contracts and the production TypeScript build.
 
 on:
   push:

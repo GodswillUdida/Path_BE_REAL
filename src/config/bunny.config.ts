@@ -25,6 +25,14 @@ function requireEnv(name: string): string {
  * The CDN hostname defaults to Bunny's standard pull-zone hostname, but can
  * be overridden when a custom hostname is configured.
  */
+function normalizeCdnHostname(hostname: string): string {
+  let value = hostname.trim();
+  if (value.startsWith("https://")) value = value.slice(8);
+  else if (value.startsWith("http://")) value = value.slice(7);
+  while (value.endsWith("/")) value = value.slice(0, -1);
+  return value;
+}
+
 export function getBunnyConfig(): BunnyConfig {
   const libraryId = requireEnv("BUNNY_STREAM_LIBRARY_ID");
 
@@ -37,6 +45,6 @@ export function getBunnyConfig(): BunnyConfig {
     apiKey: requireEnv("BUNNY_STREAM_API_KEY"),
     signingKey: requireEnv("BUNNY_STREAM_SIGNING_KEY"),
     readonlyApiKey: requireEnv("BUNNY_STREAM_READONLY_API_KEY"),
-    cdnHostname: cdnHostname.replace(/^https?:\\/\\//i, "").replace(/\\/$/, ""),
+    cdnHostname: normalizeCdnHostname(cdnHostname),
   });
 }

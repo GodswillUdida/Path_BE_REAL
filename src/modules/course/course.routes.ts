@@ -21,6 +21,7 @@ import * as ctrl from "./course.controller";
 const router = Router();
 
 const staff = roleGuard("admin", "superadmin", "instructor");
+const admins = roleGuard("admin", "superadmin");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ROUTE ORDERING CONTRACT
@@ -74,7 +75,7 @@ router.get("/:id", ctrl.getCourseController);
 router.post(
   "/:programId",
   authGuard,
-  staff,
+  admins,
   uploadCourseMedia,
   ctrl.createCourseController,
 );

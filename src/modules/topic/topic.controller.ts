@@ -41,6 +41,12 @@ function extractFiles(req: Request): {
   };
 }
 
+function requireActor(req: Request): { id: string; role: string } {
+  const user = req.user;
+  if (!user?.id || !user?.role) throw badRequest("Authentication required");
+  return { id: user.id, role: user.role };
+}
+
 function getClientIp(req: Request): string | undefined {
   const forwarded = req.headers["x-forwarded-for"];
   if (typeof forwarded === "string") {
@@ -59,6 +65,7 @@ function getClientIp(req: Request): string | undefined {
 
 export const createTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { moduleId } = moduleParamsSchema.parse(req.params);
     const body = createTopicSchema.parse(req.body);
 
@@ -72,6 +79,7 @@ export const createTopicController = asyncHandler(
       video,
       resourceFiles,
       idempotencyKey,
+      actor,
     );
 
     res.status(201).json({ success: true, data: topic });
@@ -100,12 +108,13 @@ export const listTopicsController = asyncHandler(
 
 export const updateTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { id } = topicParamsSchema.parse(req.params);
     const body = updateTopicSchema.parse(req.body);
 
     const { resourceFiles } = extractFiles(req);
 
-    await svc.updateTopic(id, body, resourceFiles);
+    await svc.updateTopic(id, body, resourceFiles, actor);
 
     res.json({ success: true, message: "Topic updated" });
   },
@@ -118,8 +127,9 @@ export const updateTopicController = asyncHandler(
 
 export const deleteTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { id } = topicParamsSchema.parse(req.params);
-    await svc.deleteTopic(id);
+    await svc.deleteTopic(id, actor);
     res.json({ success: true, message: "Topic deleted" });
   },
 );

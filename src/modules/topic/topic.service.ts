@@ -312,7 +312,7 @@ export const createTopic = async (
       //    Repository must accept the pre-generated topicId (see note below).
       const topic = await repo.createTopic(
         moduleId,
-        { title: data.title, position: data.position },
+        { title: data.title, contentType: data.contentType, contentBody: data.contentBody, contentUrl: data.contentUrl, position: data.position },
         resolvedResources,
         idempotencyKey,
         topicId, // pass explicit ID

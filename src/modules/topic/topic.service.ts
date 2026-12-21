@@ -500,9 +500,9 @@ async function resumeExistingTopicUploads(
       const queued = await reenqueueResourceUpload({
         resourceId: resource.id,
         topicId: topic.id,
-        storageKey: resource.storageKey,
+        storageKey: resource.storageKey!,
         filePath: file.path,
-        mimeType: resource.mimeType,
+        mimeType: resource.mimeType!,
       });
 
       if (queued) {

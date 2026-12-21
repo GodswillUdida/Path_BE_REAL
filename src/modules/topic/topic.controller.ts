@@ -128,6 +128,15 @@ export const deleteTopicController = asyncHandler(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
+export const createVideoUploadCredentialsController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const { id } = topicParamsSchema.parse(req.params);
+    if (!req.user?.id) throw badRequest("Authentication required");
+    const credentials = await svc.createTopicVideoUploadCredentials(id, req.user.id, req.user.role);
+    res.json({ success: true, data: credentials });
+  },
+);
+
 // SIGNED PLAYBACK
 // GET /topics/:id/playback
 // ─────────────────────────────────────────────────────────────────────────────

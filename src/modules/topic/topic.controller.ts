@@ -62,10 +62,6 @@ export const createTopicController = asyncHandler(
     const body = createTopicSchema.parse(req.body);
 
     const { video, resourceFiles } = extractFiles(req);
-    if (!video) {
-      throw badRequest("Video file is required");
-    }
-
     const idempotencyKey =
       (req.headers["idempotency-key"] as string | undefined) ?? undefined;
 

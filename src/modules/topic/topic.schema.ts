@@ -3,7 +3,7 @@ import { ResourceType } from "@prisma/client";
 import { zJsonArray } from "@/utils/zodHelpers";
 
 export const ResourceTypeEnum = z.nativeEnum(ResourceType);
-const FILE_RESOURCE_TYPES = ["PDF", "EXCEL", "WORD", "TEMPLATE"] as const;
+const FILE_RESOURCE_TYPES = ["FILE", "PDF", "EXCEL", "WORD", "TEMPLATE"] as const;
 export const fileResourceTypeEnum = z.enum(FILE_RESOURCE_TYPES);
 
 // ─────────────────────────────────────────────────────────────────────────────

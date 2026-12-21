@@ -133,6 +133,9 @@ function buildResolvedResourcesForCreate(
     }
 
     const file = files[fileIdx++];
+    if (entry.type === "PDF" && file.mimetype !== "application/pdf") {
+      throw badRequest("PDF topics require a valid PDF file");
+    }
     const safeName = sanitizeFileName(file.originalname);
     const storageKey = generateResourceStorageKey(topicId, id, safeName);
 
@@ -269,12 +272,12 @@ async function safeDeleteStorageKeys(keys: string[]): Promise<void> {
 export const createTopic = async (
   moduleId: string,
   data: CreateTopicInput,
-  videoFile: Express.Multer.File,
+  videoFile: Express.Multer.File | undefined,
   resourceFiles: Express.Multer.File[] = [],
   idempotencyKey?: string,
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
-    const allTempFiles = [videoFile, ...resourceFiles];
+    const allTempFiles = [...(videoFile ? [videoFile] : []), ...resourceFiles];
 
     try {
       // 1. Idempotency short-circuit
@@ -288,7 +291,7 @@ export const createTopic = async (
       }
 
       // 2. Validate video
-      if (!videoFile.mimetype.startsWith("video/")) {
+      if (videoFile && !videoFile.mimetype.startsWith("video/")) {
         throw badRequest("Invalid video type");
       }
 
@@ -312,7 +315,7 @@ export const createTopic = async (
       //    Repository must accept the pre-generated topicId (see note below).
       const topic = await repo.createTopic(
         moduleId,
-        { title: data.title, position: data.position },
+        { title: data.title, contentType: data.contentType, contentBody: data.contentBody, contentUrl: data.contentUrl, position: data.position },
         resolvedResources,
         idempotencyKey,
         topicId, // pass explicit ID
@@ -321,11 +324,13 @@ export const createTopic = async (
       await invalidateTopicList(moduleId);
 
       // 6. Enqueue video processing (owns videoFile.path)
-      await enqueueVideoProcessing({
-        topicId: topic.id,
-        filePath: videoFile.path,
-        bunnyTitle: data.title,
-      });
+      if (videoFile) {
+        await enqueueVideoProcessing({
+          topicId: topic.id,
+          filePath: videoFile.path,
+          bunnyTitle: data.title,
+        });
+      }
 
       // 7. Enqueue resource uploads (QUEUED file-type rows only)
       const queuedFileResources = topic.resources.filter(
@@ -467,6 +472,47 @@ export const listTopicsForModule = async (
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// BUNNY TUS UPLOAD CREDENTIALS
+export const createTopicVideoUploadCredentials = async (
+  topicId: string,
+  userId: string,
+  role: string | undefined,
+  file: { fileName: string; mimeType: string; sizeBytes: number },
+): Promise<{ videoId: string; libraryId: string; expirationTime: number; signature: string; endpoint: string }> => {
+  if (!file.fileName.trim() || file.sizeBytes <= 0 || file.sizeBytes > 2 * 1024 * 1024 * 1024) {
+    throw badRequest("Invalid video file metadata or file exceeds the 2 GB upload limit");
+  }
+  const topic = await repo.findTopicForWrite(topicId);
+  if (!topic) throw notFound("Topic not found");
+  if (topic.contentType !== "VIDEO") throw badRequest("TUS uploads are only available for video topics");
+  if (role === "instructor" && topic.courseInstructorId !== userId) throw forbidden("You do not own this course");
+  const apiKey = process.env.BUNNY_STREAM_API_KEY;
+  if (!LIBRARY_ID || !apiKey) throw new Error("Bunny Stream upload is not configured");
+  let videoId = await repo.findVideoAssetProviderId(topicId);
+  if (videoId) {
+    const existing = await BunnyClient.getVideo(videoId);
+    if (!existing || existing.status !== 0) throw badRequest("This topic already has an upload in progress or a completed video");
+  } else {
+    const created = await BunnyClient.createVideo(topic.title);
+    const claimed = await repo.claimVideoAssetProviderAssetId(topicId, created.guid);
+    if (claimed) {
+      videoId = created.guid;
+    } else {
+      await BunnyClient.deleteVideo(created.guid);
+      videoId = await repo.findVideoAssetProviderId(topicId);
+      if (!videoId) throw new Error("Could not claim Bunny video asset for this topic");
+      const existing = await BunnyClient.getVideo(videoId);
+      if (!existing || existing.status !== 0) {
+        throw badRequest("This topic already has an upload in progress or a completed video");
+      }
+    }
+  }
+  const expirationTime = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+  const signature = crypto.createHash("sha256").update(`${LIBRARY_ID}${apiKey}${expirationTime}${videoId}`).digest("hex");
+  await invalidateTopicList(topic.moduleId);
+  return { videoId, libraryId: LIBRARY_ID, expirationTime, signature, endpoint: "https://video.bunnycdn.com/tusupload" };
+};
+
 // SIGNED PLAYBACK
 // ─────────────────────────────────────────────────────────────────────────────
 

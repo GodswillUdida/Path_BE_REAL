@@ -16,6 +16,7 @@ import {
   moduleParamsSchema,
   topicParamsSchema,
   updateTopicSchema,
+  videoUploadSchema,
 } from "./topic.schema";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { badRequest } from "../../utils/errors";
@@ -62,10 +63,6 @@ export const createTopicController = asyncHandler(
     const body = createTopicSchema.parse(req.body);
 
     const { video, resourceFiles } = extractFiles(req);
-    if (!video) {
-      throw badRequest("Video file is required");
-    }
-
     const idempotencyKey =
       (req.headers["idempotency-key"] as string | undefined) ?? undefined;
 
@@ -128,6 +125,16 @@ export const deleteTopicController = asyncHandler(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
+export const createVideoUploadCredentialsController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const { id } = topicParamsSchema.parse(req.params);
+    if (!req.user?.id) throw badRequest("Authentication required");
+    const input = videoUploadSchema.parse(req.body);
+    const credentials = await svc.createTopicVideoUploadCredentials(id, req.user.id, req.user.role, input);
+    res.json({ success: true, data: credentials });
+  },
+);
+
 // SIGNED PLAYBACK
 // GET /topics/:id/playback
 // ─────────────────────────────────────────────────────────────────────────────

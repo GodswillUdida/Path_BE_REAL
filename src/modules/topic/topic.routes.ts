@@ -43,17 +43,25 @@ router.post(
 // POST /api/topics/module/:moduleId
 // ─────────────────────────────────────────────────────────────────────────────
 
+router.post(
+  "/:id/video-upload",
+  createTopicRateLimiter,
+  authGuard,
+  staff,
+  ctrl.createVideoUploadCredentialsController,
+);
+
 router.get(
-  "/:moduleId",
+  "/module/:moduleId",
   ctrl.listTopicsController,
 );
 
 router.post(
-  "/topics/:moduleId",
+  "/module/:moduleId",
   createTopicRateLimiter,
   authGuard,
   staff,
-  uploadTopicVideo,           // expects fields: video (1), resources (0..n)
+  uploadTopicVideo,           // accepts video (legacy) and resourceFiles (0..n)
   enforceResourceSizeLimits,
   ctrl.createTopicController,
 );

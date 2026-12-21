@@ -561,8 +561,20 @@ model Module {
   @@index([courseId, deletedAt])
 }
 
+enum TopicContentType {
+  VIDEO
+  ARTICLE
+  FILE
+  URL
+  PDF
+}
+
 model Topic {
   id String @id @default(uuid())
+
+  contentType TopicContentType @default(VIDEO)
+  contentBody String?
+  contentUrl  String?
 
   title String
   slug  String
@@ -740,6 +752,7 @@ model VideoAsset {
 // ============================================================
 
 enum ResourceType {
+  FILE
   PDF
   EXCEL
   WORD

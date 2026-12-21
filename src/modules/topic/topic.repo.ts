@@ -31,6 +31,9 @@ type TopicDbClient = Prisma.TransactionClient | typeof prisma;
 export const TOPIC_LIST_SELECT = {
   id: true,
   title: true,
+  contentType: true,
+  contentBody: true,
+  contentUrl: true,
   slug: true,
   moduleId: true,
   position: true,
@@ -122,6 +125,7 @@ export async function findTopicForWrite(id: string): Promise<{
   slug: string;
   moduleId: string;
   title: string;
+  contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF";
   courseInstructorId: string | null;
 } | null> {
   const topic = await prisma.topic.findFirst({
@@ -131,6 +135,7 @@ export async function findTopicForWrite(id: string): Promise<{
       slug: true,
       moduleId: true,
       title: true,
+      contentType: true,
       module: {
         select: {
           deletedAt: true,
@@ -147,6 +152,7 @@ export async function findTopicForWrite(id: string): Promise<{
     slug: topic.slug,
     moduleId: topic.moduleId,
     title: topic.title,
+    contentType: topic.contentType,
     courseInstructorId: topic.module.course.instructorId,
   };
 }
@@ -240,7 +246,7 @@ function buildResourceCreateData(records: ResolvedResourceRecord[]) {
 }
 
 export async function insertTopicWithVideoAsset(
-  data: { title: string },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string },
   moduleId: string,
   slug: string,
   position: number,
@@ -253,16 +259,21 @@ export async function insertTopicWithVideoAsset(
     data: {
       ...(topicId ? { id: topicId } : {}),
       title: data.title,
+      contentType: data.contentType,
+      contentBody: data.contentBody ?? null,
+      contentUrl: data.contentUrl ?? null,
       slug,
       moduleId,
       position,
-      videoAsset: {
-        create: {
-          provider: "BUNNY",
-          status: "QUEUED",
-          idempotencyKey: idempotencyKey ?? null,
+      ...(data.contentType === "VIDEO" ? {
+        videoAsset: {
+          create: {
+            provider: "BUNNY",
+            status: "QUEUED",
+            idempotencyKey: idempotencyKey ?? null,
+          },
         },
-      },
+      } : {}),
       resources: {
         create: buildResourceCreateData(resolvedResources),
       },
@@ -278,7 +289,7 @@ export async function insertTopicWithVideoAsset(
  */
 export async function createTopic(
   moduleId: string,
-  data: { title: string; position?: number },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string; position?: number },
   resolvedResources: ResolvedResourceRecord[],
   idempotencyKey?: string,
   topicId?: string,
@@ -444,6 +455,17 @@ export async function setVideoAssetProviderAssetId(
     where: { topicId },
     data: { providerAssetId },
   });
+}
+
+export async function claimVideoAssetProviderAssetId(
+  topicId: string,
+  providerAssetId: string,
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: { topicId, providerAssetId: null },
+    data: { providerAssetId },
+  });
+  return result.count === 1;
 }
 
 export async function clearVideoAssetProviderAssetId(

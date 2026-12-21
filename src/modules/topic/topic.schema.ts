@@ -101,6 +101,12 @@ export const createTopicSchema = z.object({
   if (value.contentType === "URL" && !value.contentUrl) {
     ctx.addIssue({ code: "custom", path: ["contentUrl"], message: "A valid URL is required" });
   }
+  if (value.contentType === "PDF" && !value.resources.some((resource) => resource.type === "PDF")) {
+    ctx.addIssue({ code: "custom", path: ["resources"], message: "A PDF file is required for PDF topics" });
+  }
+  if (value.contentType === "FILE" && !value.resources.some((resource) => resource.type === "FILE")) {
+    ctx.addIssue({ code: "custom", path: ["resources"], message: "A file attachment is required for file topics" });
+  }
 });
 
 export const updateTopicSchema = z.object({

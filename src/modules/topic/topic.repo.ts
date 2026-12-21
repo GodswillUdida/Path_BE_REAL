@@ -262,13 +262,15 @@ export async function insertTopicWithVideoAsset(
       slug,
       moduleId,
       position,
-      videoAsset: {
-        create: {
-          provider: "BUNNY",
-          status: "QUEUED",
-          idempotencyKey: idempotencyKey ?? null,
+      ...(data.contentType === "VIDEO" ? {
+        videoAsset: {
+          create: {
+            provider: "BUNNY",
+            status: "QUEUED",
+            idempotencyKey: idempotencyKey ?? null,
+          },
         },
-      },
+      } : {}),
       resources: {
         create: buildResourceCreateData(resolvedResources),
       },

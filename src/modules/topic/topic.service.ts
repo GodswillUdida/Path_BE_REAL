@@ -133,6 +133,9 @@ function buildResolvedResourcesForCreate(
     }
 
     const file = files[fileIdx++];
+    if (entry.type === "PDF" && file.mimetype !== "application/pdf") {
+      throw badRequest("PDF topics require a valid PDF file");
+    }
     const safeName = sanitizeFileName(file.originalname);
     const storageKey = generateResourceStorageKey(topicId, id, safeName);
 

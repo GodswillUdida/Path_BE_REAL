@@ -454,6 +454,17 @@ export async function setVideoAssetProviderAssetId(
   });
 }
 
+export async function claimVideoAssetProviderAssetId(
+  topicId: string,
+  providerAssetId: string,
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: { topicId, providerAssetId: null },
+    data: { providerAssetId },
+  });
+  return result.count === 1;
+}
+
 export async function clearVideoAssetProviderAssetId(
   topicId: string,
 ): Promise<void> {

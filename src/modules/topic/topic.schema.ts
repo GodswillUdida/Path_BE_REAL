@@ -83,6 +83,12 @@ export const moduleParamsSchema = z.object({
   moduleId: z.string().uuid("Invalid Module ID"),
 });
 
+export const videoUploadSchema = z.object({
+  fileName: z.string().min(1).max(255),
+  mimeType: z.enum(["video/mp4", "video/webm", "video/quicktime"]),
+  sizeBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CREATE / UPDATE
 // ─────────────────────────────────────────────────────────────────────────────

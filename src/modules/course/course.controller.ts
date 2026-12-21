@@ -27,14 +27,13 @@ import {
 
 export const createCourseController = asyncHandler(
   async (req: Request, res: Response) => {
-    const { id: actorId, role: actorRole } = requireActor(req);
+    const { role: actorRole } = requireActor(req);
     const programId = req.params.programId as string | undefined;
     const data = createCourseSchema.parse(req.body);
     const { thumbnailFile, videoFile } = pickCourseFiles(req);
 
     const course = await svc.createCourse({
       data,
-      actorId,
       actorRole,
       ...(programId ? { programId } : {}),
       thumbnailFile,

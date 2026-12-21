@@ -128,7 +128,8 @@ export const createVideoUploadCredentialsController = asyncHandler(
   async (req: Request, res: Response) => {
     const { id } = topicParamsSchema.parse(req.params);
     if (!req.user?.id) throw badRequest("Authentication required");
-    const credentials = await svc.createTopicVideoUploadCredentials(id, req.user.id, req.user.role);
+    const input = videoUploadSchema.parse(req.body);
+    const credentials = await svc.createTopicVideoUploadCredentials(id, req.user.id, req.user.role, input);
     res.json({ success: true, data: credentials });
   },
 );

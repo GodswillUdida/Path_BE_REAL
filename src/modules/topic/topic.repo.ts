@@ -772,8 +772,9 @@ export async function hardDeleteSoftDeletedTopic(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Soft-deletes the topic and returns storage keys that the service
- * must clean up from Bunny Storage after the call returns.
+ * Soft-deletes the topic and returns its storage keys for retention tracking.
+ * Remote Storage and Stream objects must remain intact until the retention
+ * purge has reached the hard-delete stage.
  */
 export async function softDeleteTopic(
   id: string,

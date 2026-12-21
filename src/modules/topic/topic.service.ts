@@ -269,12 +269,12 @@ async function safeDeleteStorageKeys(keys: string[]): Promise<void> {
 export const createTopic = async (
   moduleId: string,
   data: CreateTopicInput,
-  videoFile: Express.Multer.File,
+  videoFile: Express.Multer.File | undefined,
   resourceFiles: Express.Multer.File[] = [],
   idempotencyKey?: string,
 ): Promise<TopicWithAssets> => {
   return withMetrics("topic.create", async () => {
-    const allTempFiles = [videoFile, ...resourceFiles];
+    const allTempFiles = [...(videoFile ? [videoFile] : []), ...resourceFiles];
 
     try {
       // 1. Idempotency short-circuit
@@ -288,7 +288,7 @@ export const createTopic = async (
       }
 
       // 2. Validate video
-      if (!videoFile.mimetype.startsWith("video/")) {
+      if (videoFile && !videoFile.mimetype.startsWith("video/")) {
         throw badRequest("Invalid video type");
       }
 
@@ -321,11 +321,13 @@ export const createTopic = async (
       await invalidateTopicList(moduleId);
 
       // 6. Enqueue video processing (owns videoFile.path)
-      await enqueueVideoProcessing({
-        topicId: topic.id,
-        filePath: videoFile.path,
-        bunnyTitle: data.title,
-      });
+      if (videoFile) {
+        await enqueueVideoProcessing({
+          topicId: topic.id,
+          filePath: videoFile.path,
+          bunnyTitle: data.title,
+        });
+      }
 
       // 7. Enqueue resource uploads (QUEUED file-type rows only)
       const queuedFileResources = topic.resources.filter(

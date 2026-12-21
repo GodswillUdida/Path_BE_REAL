@@ -410,11 +410,19 @@ export async function findVideoAssetByProviderAssetId(
 export async function updateVideoAssetStatusByTopicId(
   topicId: string,
   status: VideoStatus,
-): Promise<void> {
-  await prisma.videoAsset.update({
-    where: { topicId },
+  allowedFromStatuses?: VideoStatus[],
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: {
+      topicId,
+      status: allowedFromStatuses
+        ? { in: allowedFromStatuses }
+        : { not: "READY" },
+    },
     data: { status },
   });
+
+  return result.count > 0;
 }
 
 export async function markVideoAssetReady(
@@ -426,10 +434,14 @@ export async function markVideoAssetReady(
     height: number | null;
     thumbnailUrl: string | null;
   },
-): Promise<void> {
-  await prisma.$transaction([
-    prisma.videoAsset.update({
-      where: { topicId },
+  refreshReadyMetadata = false,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.videoAsset.updateMany({
+      where: {
+        topicId,
+        ...(refreshReadyMetadata ? {} : { status: { not: "READY" } }),
+      },
       data: {
         status: "READY",
         durationSeconds: meta.durationSeconds,
@@ -439,12 +451,17 @@ export async function markVideoAssetReady(
         thumbnailUrl: meta.thumbnailUrl,
         readyAt: new Date(),
       },
-    }),
-    prisma.topic.update({
-      where: { id: topicId },
-      data: { durationSeconds: meta.durationSeconds },
-    }),
-  ]);
+    });
+
+    if (result.count > 0) {
+      await tx.topic.update({
+        where: { id: topicId },
+        data: { durationSeconds: meta.durationSeconds },
+      });
+    }
+
+    return result.count > 0;
+  });
 }
 
 export async function setVideoAssetProviderAssetId(

@@ -227,8 +227,13 @@ describe("pending registration (anonymous intake)", () => {
     });
     expect(await testPrisma.pendingRegistration.count()).toBe(0);
 
-    await truncateAll();
-    await testPrisma.user.create({ data: { email: "ada@example.test", name: "Legacy", emailVerified: false } });
+    // Keep the programme/course fixture created by beforeEach. Resetting the
+    // whole database here also deletes that selection, causing validation to
+    // fail before the existing-account guard is exercised.
+    await testPrisma.user.update({
+      where: { email: "ada@example.test" },
+      data: { emailVerified: false, name: "Legacy" },
+    });
     await expect(startPendingRegistration(testPrisma, form())).rejects.toMatchObject({
       details: { code: "EMAIL_VERIFICATION_REQUIRED" },
     });

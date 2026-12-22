@@ -1,3 +1,4 @@
+
 name: Backend CI
 
 on:
@@ -5,8 +6,10 @@ on:
     branches:
       - main
       - develop
+      - integration/backend-complete
       - "feat/**"
       - "fix/**"
+
   pull_request:
     branches:
       - main
@@ -18,7 +21,9 @@ concurrency:
 
 jobs:
   verify:
+    name: Validate backend
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:16
@@ -43,11 +48,8 @@ jobs:
       PENDING_REGISTRATION_SECRET: test-only-pending-registration-secret-32chars
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Enable Corepack
-        run: corepack enable
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -55,22 +57,30 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Validate Prisma schema
+        run: pnpm exec prisma validate
+
       - name: Generate Prisma Client
-        run: pnpm exec prisma generate
+        run: pnpm prisma:generate
 
       - name: Type check seed scripts
         run: pnpm typecheck:seed
 
-      - name: Type check
+      - name: Type check application
         run: pnpm typecheck
 
       - name: Run tests
         run: pnpm test
 
-      - name: Build
+      - name: Build application
         run: pnpm build
 
       - name: Deploy to Render

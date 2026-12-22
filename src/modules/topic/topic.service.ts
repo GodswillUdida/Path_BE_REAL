@@ -61,8 +61,6 @@ import {
   setCachedTopicList,
 } from "./topic.cache";
 import { getBunnyConfig } from "@/config/bunny.config";
-import prisma from "@/lib/prisma";
-import { requireTopicCourseAccess } from "./topic.access";
 
 const SIGNED_URL_TTL_SECONDS = 10 * 60;
 
@@ -995,7 +993,7 @@ export const generateSignedPlaybackUrl = async (
       throw notFound("Video not ready");
     }
 
-    await requireTopicCourseAccess(prisma, userId, topic.courseId);
+    await repo.requireTopicCourseAccess(userId, topic.courseId);
 
     const { libraryId, signingKey } = getBunnyConfig();
     const expires = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;

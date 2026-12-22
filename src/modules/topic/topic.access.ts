@@ -1,6 +1,6 @@
 /**
  * Topic / video playback authorization — delegates to centralized policy.
- * Import from topic.service instead of using status-only repo checks.
+ * The topic repository exposes this policy to the service layer without DB access there.
  */
 
 import type { PrismaClient, Prisma } from "@prisma/client";

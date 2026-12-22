@@ -20,10 +20,18 @@
 
 import prisma from "../../lib/prisma";
 import { hasActiveAccess } from "@/modules/enrollment/enrollment.access";
+import { requireTopicCourseAccess as requireCourseAccess } from "./topic.access";
 import { Prisma, ResourceStatus, ResourceType } from "@prisma/client";
 import type { VideoStatus } from "@prisma/client";
 
 type TopicDbClient = Prisma.TransactionClient | typeof prisma;
+
+export async function requireTopicCourseAccess(
+  userId: string,
+  courseId: string,
+): Promise<void> {
+  await requireCourseAccess(prisma, userId, courseId);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SELECT SHAPES

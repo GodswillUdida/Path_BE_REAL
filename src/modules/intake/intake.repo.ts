@@ -12,7 +12,58 @@ import {
   PaginatedResponse,
 } from "./intake.types";
 
+import { badRequest } from "@/utils/errors";
+
 type Tx = Prisma.TransactionClient;
+type Db = PrismaClient | Tx;
+
+export async function validateApplicantSelection(
+  db: Db,
+  input: Pick<CreateApplicantInput, "programId" | "learningMode" | "papers" | "cohortOfferId">,
+): Promise<void> {
+  const program = await db.program.findFirst({
+    where: { id: input.programId, status: "PUBLISHED", deletedAt: null },
+    select: { id: true },
+  });
+  if (!program) throw badRequest("Select an available published programme", { code: "PROGRAM_UNAVAILABLE" });
+
+  const courseIds = [...new Set(input.papers)];
+  if (courseIds.length !== input.papers.length) throw badRequest("Duplicate courses are not allowed", { code: "DUPLICATE_COURSES" });
+  const courses = await db.course.findMany({
+    where: {
+      id: { in: courseIds },
+      status: "PUBLISHED",
+      deletedAt: null,
+      programs: { some: { programId: input.programId } },
+    },
+    select: { id: true },
+  });
+  if (courses.length !== courseIds.length) throw badRequest("Select courses that belong to the chosen published programme", { code: "INVALID_PROGRAM_COURSES" });
+
+  if (input.cohortOfferId) {
+    const offer = await db.cohortOffer.findFirst({
+      where: { id: input.cohortOfferId, isActive: true, cohort: { deletedAt: null, status: { in: ["UPCOMING", "ACTIVE"] } } },
+      select: {
+        opensAt: true,
+        closesAt: true,
+        includesCourseAccess: true,
+        cohort: { select: { learningMode: true, courses: { select: { courseId: true } } } },
+      },
+    });
+    const now = new Date();
+    if (!offer || (offer.opensAt && offer.opensAt > now) || (offer.closesAt && offer.closesAt < now)) {
+      throw badRequest("The selected cohort offer is no longer available", { code: "COHORT_OFFER_UNAVAILABLE" });
+    }
+    if (offer.cohort.learningMode !== input.learningMode) throw badRequest("The selected cohort does not support this learning mode", { code: "COHORT_MODE_MISMATCH" });
+    if (offer.includesCourseAccess) {
+      const cohortCourseIds = new Set(offer.cohort.courses.map((course) => course.courseId));
+      if (!courseIds.every((courseId) => cohortCourseIds.has(courseId))) {
+        throw badRequest("The selected courses must be assigned to the chosen cohort offer", { code: "COHORT_COURSES_MISMATCH" });
+      }
+    }
+  }
+}
+
 
 const applicantDetailSelect = {
   id: true,
@@ -30,6 +81,7 @@ const applicantDetailSelect = {
   status: true,
   userId: true,
   programId: true,
+  learningMode: true,
   program: { select: { id: true, title: true, slug: true } },
   cohortOfferId: true,
   approvedAt: true,
@@ -108,6 +160,7 @@ export async function insertApplicantWithProfile(
       previousCenter: data.previousCenter || null,
       isNewStudent: data.isNewStudent,
       programId: data.programId,
+      learningMode: data.learningMode,
       level: data.level || null,
       careerChallenges: data.careerChallenges || null,
       referredBy: data.referredBy || null,
@@ -242,57 +295,54 @@ export async function updateApplicant(
   data: UpdateApplicantInput,
   paperSelections?: Array<{ courseId: string; paperName: string }>,
 ) {
-    const { employment, sponsor, papers, programId, ...mainData } = data;
-    const applicant = await tx.applicant.update({
-      where: { id },
-      data: {
-        ...mainData,
-        ...(programId !== undefined ? { programId } : {}),
-      },
+  const { employment, sponsor, papers, programId, ...mainData } = data;
+  const applicant = await tx.applicant.update({
+    where: { id },
+    data: {
+      ...mainData,
+      ...(programId !== undefined ? { programId } : {}),
+    },
+  });
+
+  if (employment !== undefined) {
+    const existingEmployment = await tx.employmentInfo.findUnique({
+      where: { applicantId: id },
     });
-
-    if (employment !== undefined) {
-      const existingEmployment = await tx.employmentInfo.findUnique({
-        where: { applicantId: id },
+    if (existingEmployment) {
+      await tx.employmentInfo.update({
+        where: { id: existingEmployment.id },
+        data: employment,
       });
-      if (existingEmployment) {
-        await tx.employmentInfo.update({
-          where: { id: existingEmployment.id },
-          data: employment,
-        });
-      } else if (Object.values(employment).some((v) => v !== undefined)) {
-        await tx.employmentInfo.create({
-          data: { applicantId: id, ...employment },
-        });
-      }
+    } else if (Object.values(employment).some((value) => value !== undefined)) {
+      await tx.employmentInfo.create({ data: { applicantId: id, ...employment } });
     }
+  }
 
-    if (sponsor !== undefined) {
-      const existingSponsor = await tx.sponsorInfo.findUnique({
-        where: { applicantId: id },
+  if (sponsor !== undefined) {
+    const existingSponsor = await tx.sponsorInfo.findUnique({
+      where: { applicantId: id },
+    });
+    if (existingSponsor) {
+      await tx.sponsorInfo.update({
+        where: { id: existingSponsor.id },
+        data: sponsor,
       });
-      if (existingSponsor) {
-        await tx.sponsorInfo.update({
-          where: { id: existingSponsor.id },
-          data: sponsor,
-        });
-      } else if (Object.values(sponsor).some((v) => v !== undefined)) {
-        await tx.sponsorInfo.create({
-          data: { applicantId: id, ...sponsor },
-        });
-      }
+    } else if (Object.values(sponsor).some((value) => value !== undefined)) {
+      await tx.sponsorInfo.create({ data: { applicantId: id, ...sponsor } });
     }
+  }
 
-    if (papers !== undefined && Array.isArray(papers)) {
-      await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
-      if (papers.length > 0) {
-        await tx.applicantPaper.createMany({
-          data: paperSelections!.map((paper) => ({ applicantId: id, ...paper })),
-        });
-      }
+  if (papers !== undefined && Array.isArray(papers)) {
+    await tx.applicantPaper.deleteMany({ where: { applicantId: id } });
+    if (papers.length > 0) {
+      if (!paperSelections) throw new Error("APPLICANT_PAPER_SELECTION_NOT_RESOLVED");
+      await tx.applicantPaper.createMany({
+        data: paperSelections.map((paper) => ({ applicantId: id, ...paper })),
+      });
     }
+  }
 
-    return applicant;
+  return applicant;
 }
 
 export async function updateApplicantStatus(

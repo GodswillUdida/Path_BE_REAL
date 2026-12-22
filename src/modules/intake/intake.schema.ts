@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApplicantStatus } from "@prisma/client";
+import { ApplicantStatus, LearningMode } from "@prisma/client";
 
 const emailSchema = z.email("Invalid email address").trim().toLowerCase();
 const phoneSchema = z
@@ -67,6 +67,7 @@ export const createApplicantSchema = z.object({
     .optional(),
   isNewStudent: z.boolean().default(true),
   programId: z.string().uuid("Select a valid programme"),
+  learningMode: z.nativeEnum(LearningMode).default(LearningMode.ONLINE),
   level: z
     .string()
     .max(50, "Level must not exceed 50 characters")
@@ -87,6 +88,7 @@ export const createApplicantSchema = z.object({
   papers: z
     .array(z.string().uuid("Select a valid course"))
     .min(1, "At least one course is required")
+    .max(50, "You can select at most 50 courses")
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "A course can only be selected once",
     }),

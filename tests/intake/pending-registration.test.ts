@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testPrisma, truncateAll } from "../setup/db";
+import { LearningMode } from "@prisma/client";
 
 const sent: Array<{ type: string; to: string; code: string; verifyUrl: string; name: string }> = [];
 vi.mock("@/modules/auth/email.queue", () => ({
@@ -27,6 +28,7 @@ const form = (over: Partial<CreateApplicantInput> = {}): CreateApplicantInput =>
   address: "12 Marina Road, Lagos",
   isNewStudent: true,
   programId,
+  learningMode: LearningMode.ONLINE,
   papers: [courseId],
   password: "S3curePassw0rd!",
   ...over,

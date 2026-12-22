@@ -27,7 +27,7 @@ import {
 
 export const createCourseController = asyncHandler(
   async (req: Request, res: Response) => {
-    const { id: instructorId } = requireActor(req);
+    const { id: actorId, role: actorRole } = requireActor(req);
     const programId = req.params.programId as string | undefined;
     if (!programId) {
       throw badRequest("Program ID is required when creating a course");
@@ -37,7 +37,8 @@ export const createCourseController = asyncHandler(
 
     const course = await svc.createCourse({
       data,
-      instructorId,
+      actorId,
+      actorRole,
       ...(programId ? { programId } : {}),
       thumbnailFile,
       videoFile,

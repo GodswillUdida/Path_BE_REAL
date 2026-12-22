@@ -16,10 +16,10 @@ import {
   moduleParamsSchema,
   topicParamsSchema,
   updateTopicSchema,
+  videoUploadSchema,
 } from "./topic.schema";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { badRequest } from "../../utils/errors";
-import { requireActor } from "../../utils/requireActor";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -41,6 +41,12 @@ function extractFiles(req: Request): {
   };
 }
 
+function requireActor(req: Request): { id: string; role: string } {
+  const user = req.user;
+  if (!user?.id || !user?.role) throw badRequest("Authentication required");
+  return { id: user.id, role: user.role };
+}
+
 function getClientIp(req: Request): string | undefined {
   const forwarded = req.headers["x-forwarded-for"];
   if (typeof forwarded === "string") {
@@ -59,14 +65,11 @@ function getClientIp(req: Request): string | undefined {
 
 export const createTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { moduleId } = moduleParamsSchema.parse(req.params);
     const body = createTopicSchema.parse(req.body);
 
     const { video, resourceFiles } = extractFiles(req);
-    if (!video) {
-      throw badRequest("Video file is required");
-    }
-
     const idempotencyKey =
       (req.headers["idempotency-key"] as string | undefined) ?? undefined;
 
@@ -74,9 +77,9 @@ export const createTopicController = asyncHandler(
       moduleId,
       body,
       video,
-      requireActor(req),
       resourceFiles,
       idempotencyKey,
+      actor,
     );
 
     res.status(201).json({ success: true, data: topic });
@@ -105,12 +108,13 @@ export const listTopicsController = asyncHandler(
 
 export const updateTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { id } = topicParamsSchema.parse(req.params);
     const body = updateTopicSchema.parse(req.body);
 
     const { resourceFiles } = extractFiles(req);
 
-    await svc.updateTopic(id, body, requireActor(req), resourceFiles);
+    await svc.updateTopic(id, body, resourceFiles, actor);
 
     res.json({ success: true, message: "Topic updated" });
   },
@@ -123,13 +127,24 @@ export const updateTopicController = asyncHandler(
 
 export const deleteTopicController = asyncHandler(
   async (req: Request, res: Response) => {
+    const actor = requireActor(req);
     const { id } = topicParamsSchema.parse(req.params);
-    await svc.deleteTopic(id, requireActor(req));
+    await svc.deleteTopic(id, actor);
     res.json({ success: true, message: "Topic deleted" });
   },
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
+export const createVideoUploadCredentialsController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const { id } = topicParamsSchema.parse(req.params);
+    if (!req.user?.id) throw badRequest("Authentication required");
+    const input = videoUploadSchema.parse(req.body);
+    const credentials = await svc.createTopicVideoUploadCredentials(id, req.user.id, req.user.role, input);
+    res.json({ success: true, data: credentials });
+  },
+);
+
 // SIGNED PLAYBACK
 // GET /topics/:id/playback
 // ─────────────────────────────────────────────────────────────────────────────

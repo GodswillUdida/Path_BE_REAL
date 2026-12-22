@@ -32,6 +32,9 @@ type TopicDbClient = Prisma.TransactionClient | typeof prisma;
 export const TOPIC_LIST_SELECT = {
   id: true,
   title: true,
+  contentType: true,
+  contentBody: true,
+  contentUrl: true,
   slug: true,
   moduleId: true,
   position: true,
@@ -123,6 +126,7 @@ export async function findTopicForWrite(id: string): Promise<{
   slug: string;
   moduleId: string;
   title: string;
+  contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF";
   courseInstructorId: string | null;
 } | null> {
   const topic = await prisma.topic.findFirst({
@@ -132,6 +136,7 @@ export async function findTopicForWrite(id: string): Promise<{
       slug: true,
       moduleId: true,
       title: true,
+      contentType: true,
       module: {
         select: {
           deletedAt: true,
@@ -148,6 +153,7 @@ export async function findTopicForWrite(id: string): Promise<{
     slug: topic.slug,
     moduleId: topic.moduleId,
     title: topic.title,
+    contentType: topic.contentType,
     courseInstructorId: topic.module.course.instructorId,
   };
 }
@@ -205,21 +211,36 @@ export async function nextTopicPosition(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// IDEMPOTENCY (VideoAsset)
+// IDEMPOTENCY
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function findTopicByVideoIdempotencyKey(
+export type TopicCreateIdempotencyRecord = {
+  topic: TopicWithAssets;
+  fingerprint: string | null;
+};
+
+export async function findTopicByCreateIdempotency(
+  moduleId: string,
+  actorId: string,
   idempotencyKey: string,
-): Promise<TopicWithAssets | null> {
-  const asset = await prisma.videoAsset.findUnique({
-    where: { idempotencyKey },
-    select: { topicId: true },
+): Promise<TopicCreateIdempotencyRecord | null> {
+  const record = await prisma.topic.findFirst({
+    where: {
+      moduleId,
+      idempotencyActorId: actorId,
+      idempotencyKey,
+      deletedAt: null,
+    },
+    select: {
+      ...TOPIC_LIST_SELECT,
+      idempotencyFingerprint: true,
+    },
   });
-  if (!asset) return null;
-  return prisma.topic.findFirst({
-    where: { id: asset.topicId, deletedAt: null },
-    select: TOPIC_LIST_SELECT,
-  });
+
+  if (!record) return null;
+
+  const { idempotencyFingerprint, ...topic } = record;
+  return { topic, fingerprint: idempotencyFingerprint };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -241,7 +262,7 @@ function buildResourceCreateData(records: ResolvedResourceRecord[]) {
 }
 
 export async function insertTopicWithVideoAsset(
-  data: { title: string },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string },
   moduleId: string,
   slug: string,
   position: number,
@@ -249,21 +270,30 @@ export async function insertTopicWithVideoAsset(
   idempotencyKey: string | undefined,
   tx: Prisma.TransactionClient,
   topicId?: string,
+  idempotencyActorId?: string,
+  idempotencyFingerprint?: string,
 ): Promise<TopicWithAssets> {
   return tx.topic.create({
     data: {
       ...(topicId ? { id: topicId } : {}),
+      idempotencyKey: idempotencyKey ?? null,
+      idempotencyActorId: idempotencyActorId ?? null,
+      idempotencyFingerprint: idempotencyFingerprint ?? null,
       title: data.title,
+      contentType: data.contentType,
+      contentBody: data.contentBody ?? null,
+      contentUrl: data.contentUrl ?? null,
       slug,
       moduleId,
       position,
-      videoAsset: {
-        create: {
-          provider: "BUNNY",
-          status: "QUEUED",
-          idempotencyKey: idempotencyKey ?? null,
+      ...(data.contentType === "VIDEO" ? {
+        videoAsset: {
+          create: {
+            provider: "BUNNY",
+            status: "QUEUED",
+          },
         },
-      },
+      } : {}),
       resources: {
         create: buildResourceCreateData(resolvedResources),
       },
@@ -279,10 +309,12 @@ export async function insertTopicWithVideoAsset(
  */
 export async function createTopic(
   moduleId: string,
-  data: { title: string; position?: number },
+  data: { title: string; contentType: "VIDEO" | "ARTICLE" | "FILE" | "URL" | "PDF"; contentBody?: string; contentUrl?: string; position?: number },
   resolvedResources: ResolvedResourceRecord[],
   idempotencyKey?: string,
   topicId?: string,
+  idempotencyActorId?: string,
+  idempotencyFingerprint?: string,
 ): Promise<TopicWithAssets> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -299,6 +331,8 @@ export async function createTopic(
           idempotencyKey,
           tx,
           topicId,
+          idempotencyActorId,
+          idempotencyFingerprint,
         );
       });
     } catch (err) {
@@ -307,11 +341,6 @@ export async function createTopic(
         err.code !== "P2002"
       ) {
         throw err;
-      }
-
-      if (idempotencyKey) {
-        const existing = await findTopicByVideoIdempotencyKey(idempotencyKey);
-        if (existing) return existing;
       }
 
       if (attempt === 1) throw err;
@@ -402,11 +431,19 @@ export async function findVideoAssetByProviderAssetId(
 export async function updateVideoAssetStatusByTopicId(
   topicId: string,
   status: VideoStatus,
-): Promise<void> {
-  await prisma.videoAsset.update({
-    where: { topicId },
+  allowedFromStatuses?: VideoStatus[],
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: {
+      topicId,
+      status: allowedFromStatuses
+        ? { in: allowedFromStatuses }
+        : { not: "READY" },
+    },
     data: { status },
   });
+
+  return result.count > 0;
 }
 
 export async function markVideoAssetReady(
@@ -418,10 +455,14 @@ export async function markVideoAssetReady(
     height: number | null;
     thumbnailUrl: string | null;
   },
-): Promise<void> {
-  await prisma.$transaction([
-    prisma.videoAsset.update({
-      where: { topicId },
+  refreshReadyMetadata = false,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.videoAsset.updateMany({
+      where: {
+        topicId,
+        ...(refreshReadyMetadata ? {} : { status: { not: "READY" } }),
+      },
       data: {
         status: "READY",
         durationSeconds: meta.durationSeconds,
@@ -431,12 +472,17 @@ export async function markVideoAssetReady(
         thumbnailUrl: meta.thumbnailUrl,
         readyAt: new Date(),
       },
-    }),
-    prisma.topic.update({
-      where: { id: topicId },
-      data: { durationSeconds: meta.durationSeconds },
-    }),
-  ]);
+    });
+
+    if (result.count > 0) {
+      await tx.topic.update({
+        where: { id: topicId },
+        data: { durationSeconds: meta.durationSeconds },
+      });
+    }
+
+    return result.count > 0;
+  });
 }
 
 export async function setVideoAssetProviderAssetId(
@@ -449,6 +495,17 @@ export async function setVideoAssetProviderAssetId(
   });
 }
 
+export async function claimVideoAssetProviderAssetId(
+  topicId: string,
+  providerAssetId: string,
+): Promise<boolean> {
+  const result = await prisma.videoAsset.updateMany({
+    where: { topicId, providerAssetId: null },
+    data: { providerAssetId },
+  });
+  return result.count === 1;
+}
+
 export async function clearVideoAssetProviderAssetId(
   topicId: string,
 ): Promise<void> {
@@ -456,6 +513,21 @@ export async function clearVideoAssetProviderAssetId(
     where: { topicId },
     data: { providerAssetId: null },
   });
+}
+
+export async function prepareVideoAssetForRetry(
+  topicId: string,
+): Promise<VideoStatus | null> {
+  await prisma.videoAsset.updateMany({
+    where: { topicId, status: "FAILED" },
+    data: { status: "QUEUED", lastError: null },
+  });
+
+  const asset = await prisma.videoAsset.findUnique({
+    where: { topicId },
+    select: { status: true },
+  });
+  return asset?.status ?? null;
 }
 
 export async function recordVideoAssetFailure(
@@ -507,6 +579,21 @@ export async function markResourceReady(
   });
 
   return count > 0;
+}
+
+export async function prepareResourceForRetry(
+  id: string,
+): Promise<ResourceStatus | null> {
+  await prisma.topicResource.updateMany({
+    where: { id, status: "FAILED", topic: { deletedAt: null } },
+    data: { status: "QUEUED", lastError: null, readyAt: null },
+  });
+
+  const resource = await prisma.topicResource.findFirst({
+    where: { id, topic: { deletedAt: null } },
+    select: { status: true },
+  });
+  return resource?.status ?? null;
 }
 
 export async function recordResourceFailure(
@@ -683,13 +770,53 @@ export async function updateTopic(
   });
 }
 
+export type TopicRetentionPurgeRecord = {
+  id: string;
+  videoAsset: { provider: string; providerAssetId: string | null } | null;
+  resources: Array<{ storageKey: string | null; type: ResourceType }>;
+};
+
+export async function findSoftDeletedTopicsForRetentionPurge(
+  cutoff: Date,
+  take = 50,
+): Promise<TopicRetentionPurgeRecord[]> {
+  return prisma.topic.findMany({
+    where: { deletedAt: { lte: cutoff } },
+    orderBy: { deletedAt: "asc" },
+    take,
+    select: {
+      id: true,
+      videoAsset: {
+        select: { provider: true, providerAssetId: true },
+      },
+      resources: {
+        select: { storageKey: true, type: true },
+      },
+    },
+  });
+}
+
+export async function hardDeleteSoftDeletedTopic(
+  id: string,
+  cutoff: Date,
+): Promise<boolean> {
+  const result = await prisma.topic.deleteMany({
+    where: { id, deletedAt: { lte: cutoff } },
+  });
+  return result.count > 0;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SOFT DELETE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function softDeleteTopic(id: string): Promise<{
-  storageKeys: string[];
-}> {
+/**
+ * Soft-deletes the topic and returns its storage keys for retention tracking.
+ * Remote Storage and Stream objects remain intact until retention purge.
+ */
+export async function softDeleteTopic(
+  id: string,
+): Promise<{ storageKeys: string[] }> {
   const resources = await prisma.topicResource.findMany({
     where: { topicId: id },
     select: { storageKey: true, type: true },

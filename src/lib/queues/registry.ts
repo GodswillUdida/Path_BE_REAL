@@ -10,12 +10,11 @@ export const QUEUE_NAMES = {
   COURSE_ANALYTICS: "course-analytics",
   PAYMENT_FOLLOWUP: "payment-followup",
   RESOURCE_UPLOAD: "topic-resource-upload",
-  // Per-user notification delivery: post-payment emails now; announcements,
-  // live-class reminders and grant notices reuse it.
+  // Per-user notification delivery and delayed order expiry.
   NOTIFICATIONS: "notifications",
-  // Delayed jobs that expire unpaid orders (was borrowing COURSE_ANALYTICS).
   ORDER_EXPIRY: "order-expiry",
-  STUDENT_IMPORT:'student-import'
+  STUDENT_IMPORT: "student-import",
+  TOPIC_RETENTION_PURGE: "topic-retention-purge",
 } as const;
 
 export type QueueName =

@@ -235,6 +235,15 @@ export async function findCourseBySlug(
   });
 }
 
+export async function findActiveInstructor(
+  instructorId: string,
+): Promise<{ id: string } | null> {
+  return prisma.user.findFirst({
+    where: { id: instructorId, role: "instructor", deletedAt: null },
+    select: { id: true },
+  });
+}
+
 export async function findCourseOwnership(
   id: string,
   instructorId: string,

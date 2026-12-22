@@ -64,7 +64,8 @@ import { enqueueCourseVideoProcessing } from "./course.queue";
 
 export type CreateCourseParams = {
   data: CreateCourseInput;
-  instructorId: string;
+  actorId: string;
+  actorRole: string;
   // NEW: explicit, separate from `data` — see schema-change note #1 above.
   // Optional because standalone course creation (no program) is valid.
   programId?: string;
@@ -204,12 +205,24 @@ async function assertCanManageCourse(
 
 export async function createCourse({
   data,
-  instructorId,
+  actorId,
+  actorRole,
   programId,
   thumbnailFile,
   videoFile,
 }: CreateCourseParams): Promise<CourseDetail> {
   return withMetrics("course.create", async () => {
+    if (actorRole !== "admin" && actorRole !== "superadmin") {
+      throw forbidden("Only admins can create courses");
+    }
+
+    const instructor = await repo.findActiveInstructor(data.instructorId);
+    if (!instructor) {
+      throw badRequest("Select an active user with the instructor role");
+    }
+
+    const instructorId = instructor.id;
+
     // ── 1. Thumbnail (REQUIRED, synchronous — uploadThumbnail retries internally) ──
     let thumbnail: string;
     if (thumbnailFile) {
@@ -297,6 +310,7 @@ export async function createCourse({
 
     logger.info("course.created", {
       courseId: course.id,
+      createdBy: actorId,
       instructorId,
       programId,
       linkedToProgram: !!programId,
@@ -407,6 +421,16 @@ export async function updateCourse({
     if (!existing) throw notFound("Course not found");
 
     await assertCanManageCourse(id, actorId, actorRole, "update");
+
+    if (data.instructorId !== undefined) {
+      if (actorRole !== "admin" && actorRole !== "superadmin") {
+        throw forbidden("Only admins can reassign a course instructor");
+      }
+      const instructor = await repo.findActiveInstructor(data.instructorId);
+      if (!instructor) {
+        throw badRequest("Select an active user with the instructor role");
+      }
+    }
 
     // ── Code uniqueness (only if changing it) ────────────────────────────────
     if (data.code) {

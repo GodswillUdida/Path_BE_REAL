@@ -24,6 +24,7 @@ const router = Router({ mergeParams: true });
 
 const staffRead = roleGuard("admin", "superadmin", "instructor");
 const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
+const admins = freshRoleGuard("admin", "superadmin");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ROUTE ORDERING CONTRACT
@@ -78,7 +79,7 @@ router.get("/:id", optionalAuth, ctrl.getCourseController);
 router.post(
   "/",
   authGuard,
-  staffWrite,
+  admins,
   uploadCourseMedia,
   ctrl.createCourseController,
 );
@@ -87,7 +88,7 @@ router.post(
 router.post(
   "/:programId",
   authGuard,
-  staffWrite,
+  admins,
   uploadCourseMedia,
   ctrl.createCourseController,
 );

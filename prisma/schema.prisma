@@ -1747,8 +1747,25 @@ model Module {
   @@index([courseId, deletedAt])
 }
 
+enum TopicContentType {
+  VIDEO
+  ARTICLE
+  FILE
+  URL
+  PDF
+}
+
 model Topic {
   id String @id @default(uuid())
+
+  // Idempotency is scoped to the creating actor and module.
+  idempotencyKey         String?
+  idempotencyActorId     String?
+  idempotencyFingerprint String?
+
+  contentType TopicContentType @default(VIDEO)
+  contentBody String?
+  contentUrl  String?
 
   title String
   slug  String
@@ -1784,39 +1801,11 @@ model Topic {
   deletedAt DateTime?
 
   /**
-   * FUTURE:
-   * Add Topic.type when the product formally supports multiple learning
-   * primitives such as ARTICLE, FILE, QUIZ, ASSIGNMENT, etc.
-   * Do not add a type enum merely to prepare for hypothetical features.
+   * Slugs are unique within a module. Position is intentionally not unique;
+   * ordering is resolved by (position, id) and reordered transactionally.
    */
-  /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * /**
-   * ORDERING: position is intentionally NOT unique (see ProgramCourse).
-   * SLUGS: (moduleId, slug) stays unique so findUnique accessors keep
-   * working. On soft delete the service MUST suffix the slug
-   * (e.g. "intro-deleted-<shortId>") so deleted rows never reserve it.
-   */
-
   @@unique([moduleId, slug])
+  @@unique([moduleId, idempotencyActorId, idempotencyKey])
   @@index([moduleId, deletedAt, position])
 }
 
@@ -1951,6 +1940,7 @@ model VideoAsset {
 // ============================================================
 
 enum ResourceType {
+  FILE
   PDF
   EXCEL
   WORD

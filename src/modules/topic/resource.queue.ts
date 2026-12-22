@@ -46,8 +46,8 @@ function errorMessage(error: unknown): string {
  */
 export async function enqueueResourceUpload(
   job: ResourceUploadJob,
-): Promise<void> {
-  await resourceUploadQueue.add(JOB_NAME, job, {
+) {
+  return resourceUploadQueue.add(JOB_NAME, job, {
     jobId: job.resourceId,
   });
 }
@@ -74,9 +74,10 @@ export async function reenqueueResourceUpload(
     await existing.remove();
   }
 
-  await enqueueResourceUpload(job);
+  const queued = await enqueueResourceUpload(job);
 
-  return true;
+  // Another retry may have won the stable job ID between getJob/remove/add.
+  return queued.data.filePath === job.filePath;
 }
 
 /**

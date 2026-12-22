@@ -130,6 +130,9 @@ export const createCourseSchema = z.object({
     .max(5000, "Description must be at most 5,000 characters")
     .trim(),
 
+  // Courses are created by admins and assigned to an existing instructor.
+  instructorId: z.string().uuid("A valid instructor must be assigned"),
+
   thumbnail: z.string().url("Invalid thumbnail URL").optional(),
   videoPreview: z.string().url("Invalid video preview URL").optional(),
 

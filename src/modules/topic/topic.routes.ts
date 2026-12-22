@@ -32,6 +32,14 @@ const staffWrite = freshRoleGuard("admin", "superadmin", "instructor");
 // POST /api/topics/module/:moduleId
 // ─────────────────────────────────────────────────────────────────────────────
 
+router.post(
+  "/:id/video-upload",
+  createTopicRateLimiter,
+  authGuard,
+  staffWrite,
+  ctrl.createVideoUploadCredentialsController,
+);
+
 router.get(
   "/module/:moduleId",
   ctrl.listTopicsController,
@@ -42,7 +50,7 @@ router.post(
   createTopicRateLimiter,
   authGuard,
   staffWrite,
-  uploadTopicVideo,           // expects fields: video (1), resources (0..n)
+  uploadTopicVideo,           // accepts video (legacy) and resourceFiles (0..n)
   enforceResourceSizeLimits,
   ctrl.createTopicController,
 );
